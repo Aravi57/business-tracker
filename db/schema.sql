@@ -1,7 +1,7 @@
 -- Business tracker on Neon. Safe to run more than once.
 create table if not exists bt_categories (
   id uuid primary key default gen_random_uuid(),
-  kind text not null check (kind in ('income','expense')),
+  kind text not null check (kind in ('income','expense','office')),
   name text not null check (name = btrim(name) and char_length(name) between 1 and 60),
   created_at timestamptz not null default now(),
   unique (kind, name),
@@ -21,8 +21,7 @@ create table if not exists bt_entries (
   paid boolean not null default true,
   created_at timestamptz not null default now(),
   check (gst >= 0 and gst < amount),
-  -- a category can only be used on entries of its own kind
-  foreign key (category_id, kind) references bt_categories (id, kind) on delete set null (category_id)
+  foreign key (category_id) references bt_categories (id) on delete set null
 );
 create index if not exists bt_entries_date on bt_entries (occurred_on desc);
 create index if not exists bt_entries_category on bt_entries (category_id, kind);
@@ -124,3 +123,23 @@ begin
   insert into bt_advances select * from jsonb_populate_recordset(null::bt_advances, d->'advances');
   insert into bt_stock_moves select * from jsonb_populate_recordset(null::bt_stock_moves, d->'stock_moves');
 end $$;
+
+-- Office categories are for office entries, income or expense, and for products. Other categories fit only their own kind.
+alter table bt_categories drop constraint if exists bt_categories_kind_check;
+alter table bt_categories add constraint bt_categories_kind_check check (kind in ('income','expense','office'));
+do $$ declare c text; begin -- databases made before office categories tied the two kinds together
+  for c in select conname from pg_constraint where conrelid = 'bt_entries'::regclass and confrelid = 'bt_categories'::regclass and cardinality(conkey) = 2 loop
+    execute format('alter table bt_entries drop constraint %I', c);
+    alter table bt_entries add foreign key (category_id) references bt_categories (id) on delete set null;
+  end loop;
+end $$;
+create or replace function bt_check_category() returns trigger language plpgsql as $$
+begin
+  if exists (select 1 from bt_categories where id = new.category_id and kind not in (new.kind, 'office')) then raise exception 'Category of another kind' using errcode = '23514'; end if;
+  return new;
+end $$;
+create or replace trigger bt_entries_category_check before insert or update of category_id, kind on bt_entries for each row execute function bt_check_category();
+alter table bt_products add column if not exists category_id uuid references bt_categories (id) on delete set null;
+-- Stock bought with an office entry. Deleting the entry takes the stock out again.
+alter table bt_stock_moves add column if not exists entry_id uuid references bt_entries (id) on delete cascade check (entry_id is null or (qty > 0 and bill_id is null));
+create index if not exists bt_stock_moves_entry on bt_stock_moves (entry_id);

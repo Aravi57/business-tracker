@@ -4,7 +4,7 @@ import * as C from './calc.js';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const METHODS = ['UPI', 'Cash', 'Bank transfer', 'Card', 'Cheque', 'Other'];
-const STARTERS = { income: ['Sales', 'Services', 'Other income'], expense: ['Purchases', 'Transport', 'Labour', 'Rent', 'Salaries', 'Utilities', 'Marketing', 'Software and phone', 'Bank charges', 'Taxes and fees', 'Other expenses'] };
+const STARTERS = { income: ['Sales', 'Services', 'Other income'], expense: ['Purchases', 'Transport', 'Labour', 'Rent', 'Salaries', 'Utilities', 'Marketing', 'Software and phone', 'Bank charges', 'Taxes and fees', 'Other expenses'], office: ['Rent', 'Electricity', 'Phone and internet', 'Tea and snacks', 'Stationery', 'Stock purchase', 'Other office'] };
 const TABS = [['overview', 'Overview'], ['bills', 'Bills'], ['stock', 'Stock'], ['labour', 'Labour List'], ['entries', 'Entries'], ['report', 'Report']];
 const ICONS = {
   overview: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
@@ -37,6 +37,7 @@ const route = () => { const [t, id = ''] = location.hash.slice(1).split('/'); if
 const fresh = () => ({ ...route(), entries: null, cats: [], bills: [], labourers: [], payments: [], advances: [], products: [], moves: [], billQ: '', error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', from: '', unpaid: false } });
 const S = fresh();
 const catName = (id) => S.cats.find((c) => c.id === id)?.name ?? 'No category';
+const catLabel = (id) => catName(id) + (S.cats.find((c) => c.id === id)?.kind === 'office' ? ' (office)' : ''); // the same name can be in two groups
 const billOf = (id) => S.bills.find((b) => b.id === id);
 const billNo = (id) => billOf(id)?.bill_no ?? '';
 const rateOf = (id) => Number(S.cats.find((c) => c.id === id)?.gst_rate ?? 0);
@@ -128,7 +129,7 @@ function unsettled(open, kind, sum) {
 function bars(list, kind) {
   const all = C.byCategory(list, kind);
   if (!all.length) return `<p class="hint">No ${kind === 'income' ? 'income' : 'expenses'} in ${esc(periodLabel())}.</p>`;
-  return `<ul class="bars">${all.map(({ id, sum }) => `<li><span>${esc(catName(id))}</span><b>${money(sum)}</b><svg width="100%" height="6" aria-hidden="true"><rect class="${kind === 'income' ? 'inc' : 'exp'}" width="${Math.max(0.5, (sum / all[0].sum) * 100)}%" height="6" rx="3"/></svg></li>`).join('')}</ul>`;
+  return `<ul class="bars">${all.map(({ id, sum }) => `<li><span>${esc(catLabel(id))}</span><b>${money(sum)}</b><svg width="100%" height="6" aria-hidden="true"><rect class="${kind === 'income' ? 'inc' : 'exp'}" width="${Math.max(0.5, (sum / all[0].sum) * 100)}%" height="6" rx="3"/></svg></li>`).join('')}</ul>`;
 }
 
 // Column titles for a table of rows. Hidden on a phone, where each row becomes two lines.
@@ -328,17 +329,42 @@ function stockView() {
   const by = C.stockTotals(S.moves), list = products(), log = [...S.moves].sort(byNewest);
   return `<div class="head"><h1>Stock</h1>${list.length ? '<button class="primary" data-act="add-product">Add product</button>' : ''}</div>
   ${!list.length ? '<section class="empty"><h2>Add your first product</h2><p>Enter the products you keep and how many you have. When you choose one in a bill, its stock goes down by itself.</p><button class="primary" data-act="add-product">Add product</button></section>' : `
-  <section class="sheet"><p class="hint gap">This counts quantity only. When you buy stock, enter what you paid as an expense too.</p><div class="scroll flat" tabindex="0" role="region" aria-label="Stock table"><table class="labour"><thead><tr><th scope="col">Product</th><th scope="col" class="extra">Added</th><th scope="col" class="extra">Used</th><th scope="col">In stock</th><th scope="col"><span class="sr">Change</span></th></tr></thead><tbody>
-  ${list.map((p) => { const t = by.get(p.id) ?? { added: 0, used: 0, left: 0 }; return `<tr><th scope="row"><button class="link" data-act="edit-product" data-id="${esc(p.id)}" aria-label="Edit ${esc(p.name)}">${esc(p.name)}</button></th><td class="extra">${esc(qtyText(t.added, p))}</td><td class="extra">${esc(qtyText(t.used, p))}</td><td>${t.left ? `<b>${esc(qtyText(t.left, p))}</b>` : '<span class="tag">Out of stock</span>'}</td><td><button class="quiet" data-act="change-stock" data-id="${esc(p.id)}" aria-label="Update stock of ${esc(p.name)}">Update</button></td></tr>`; }).join('')}</tbody></table></div></section>`}
+  <section class="sheet"><p class="hint gap">This counts quantity only. When you buy stock, add an office entry and tick Stock purchase. That saves the cost and adds the quantity.</p><div class="scroll flat" tabindex="0" role="region" aria-label="Stock table"><table class="labour"><thead><tr><th scope="col">Product</th><th scope="col" class="extra">Added</th><th scope="col" class="extra">Used</th><th scope="col">In stock</th><th scope="col"><span class="sr">Change</span></th></tr></thead><tbody>
+  ${byCat(list).map((g) => `${g.none && g.list.length === list.length ? '' : `<tr class="group"><th scope="rowgroup" colspan="5">${esc(g.name)}</th></tr>`}${g.list.map((p) => { const t = by.get(p.id) ?? { added: 0, used: 0, left: 0 }; return `<tr><th scope="row"><button class="link" data-act="edit-product" data-id="${esc(p.id)}" aria-label="Edit ${esc(p.name)}">${esc(p.name)}</button></th><td class="extra">${esc(qtyText(t.added, p))}</td><td class="extra">${esc(qtyText(t.used, p))}</td><td>${t.left ? `<b>${esc(qtyText(t.left, p))}</b>` : '<span class="tag">Out of stock</span>'}</td><td><button class="quiet" data-act="change-stock" data-id="${esc(p.id)}" aria-label="Update stock of ${esc(p.name)}">Update</button></td></tr>`; }).join('')}`).join('')}</tbody></table></div></section>`}
   ${log.length ? `<section class="sheet"><details class="log" ${S.logOpen ? 'open' : ''}><summary>All stock changes (${log.length})</summary>${moveList(log)}</details></section>` : ''}`;
 }
 // Stock changes, each with a Remove button that undoes it.
-const moveList = (list) => `<ul class="list pays">${list.map((m) => { const p = productOf(m.product_id), q = C.milli(m.qty), name = esc(p?.name ?? 'Product'); return `<li class="plain"><span class="what"><b>${name}</b><small>${esc(dayShort(m.on_date))}${m.bill_id && !S.bill ? ` · <a href="#bills/${esc(m.bill_id)}">Bill ${esc(billNo(m.bill_id))}</a>` : ''}${m.note ? ` · ${esc(m.note)}` : ''}</small></span><b>${q > 0 ? '+' : '−'}${esc(qtyText(Math.abs(q), p))}</b><button class="quiet" data-act="drop-move" data-id="${esc(m.id)}" aria-label="Remove ${name}, ${dayShort(m.on_date)}">Remove</button></li>`; }).join('')}</ul>`;
+const moveList = (list) => `<ul class="list pays">${list.map((m) => { const p = productOf(m.product_id), q = C.milli(m.qty), name = esc(p?.name ?? 'Product'); return `<li class="plain"><span class="what"><b>${name}</b><small>${esc(dayShort(m.on_date))}${m.bill_id && !S.bill ? ` · <a href="#bills/${esc(m.bill_id)}">Bill ${esc(billNo(m.bill_id))}</a>` : ''}${m.entry_id ? ' · Office purchase' : ''}${m.note ? ` · ${esc(m.note)}` : ''}</small></span><b>${q > 0 ? '+' : '−'}${esc(qtyText(Math.abs(q), p))}</b><button class="quiet" data-act="drop-move" data-id="${esc(m.id)}" aria-label="Remove ${name}, ${dayShort(m.on_date)}">Remove</button></li>`; }).join('')}</ul>`;
 function billProducts(b) {
   const mine = S.moves.filter((m) => m.bill_id === b.id).sort(byNewest); if (!mine.length && !products().length) return '';
   return `<section><div class="row"><h2>Products from stock</h2>${products().length ? '<button class="quiet" data-act="bill-product">Add product</button>' : ''}</div>${mine.length ? moveList(mine) : '<p class="hint">No products on this bill yet.</p>'}</section>`;
 }
-const productOptions = (chosen) => `<option value="">Choose product</option>${products().map((p) => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(p.name)} (${esc(qtyText(stockLeft(p.id), p))} left)</option>`).join('')}`;
+// Products under their category, by name, with those that have none last.
+const byCat = (list) => [...Map.groupBy(list, (p) => p.category_id ?? '')].map(([id, l]) => ({ name: catName(id), none: !id, list: l })).sort((a, b) => a.none - b.none || a.name.localeCompare(b.name));
+const productOptions = (chosen) => `<option value="">Choose product</option>${byCat(products()).map((g) => `<optgroup label="${esc(g.name)}">${g.list.map((p) => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(p.name)} (${esc(qtyText(stockLeft(p.id), p))} left)</option>`).join('')}</optgroup>`).join('')}`;
+const officeOptions = (chosen) => `<option value="">No category</option>${catsOf('office').map((c) => `<option value="${esc(c.id)}" ${c.id === chosen ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="+">New category…</option>`;
+// The id from a category box, which is a text box once "New category" is chosen. Makes the category if it is new.
+async function officeId(el) {
+  if (el.tagName !== 'INPUT') return el.value || null;
+  const name = el.value.trim(), find = () => S.cats.find((c) => c.kind === 'office' && c.name.toLowerCase() === name.toLowerCase())?.id;
+  if (!find()) { await store.addCategories([{ kind: 'office', name }]); S.cats = await store.categories(); }
+  return find() ?? null;
+}
+// One product bought with an office entry: one you already keep, or a new one.
+const buyRow = () => { const none = !products().length; return `<div class="pline"><select name="prod" aria-label="Product">${productOptions()}<option value="+" ${none ? 'selected' : ''}>New product…</option></select><input name="qty" inputmode="decimal" autocomplete="off" placeholder="Quantity" aria-label="Quantity bought"><button type="button" class="icon" data-act="drop-prod" aria-label="Remove this product">${icon('close')}</button><input name="newname" maxlength="80" autocomplete="off" placeholder="Product name" aria-label="New product name" ${none ? '' : 'hidden'}><input name="newunit" maxlength="20" autocomplete="off" placeholder="Unit: kg, bag" aria-label="Unit of the new product" ${none ? '' : 'hidden'}></div>`; };
+function pickedBuys(f, fail) {
+  const out = [], names = new Set(products().map((p) => p.name.toLowerCase()));
+  for (const row of f.querySelectorAll('.pline')) {
+    const sel = $('[name=prod]', row), box = $('[name=qty]', row), qty = C.parseQty(box.value), nm = $('[name=newname]', row), name = nm.value.trim();
+    if (!sel.value) { fail('Choose the product you bought.', sel); return null; }
+    if (sel.value === '+' && !name) { fail('Type the name of the new product.', nm); return null; }
+    if (sel.value === '+' && names.has(name.toLowerCase())) { fail(`${name} is already in your stock. Choose it from the list.`, nm); return null; }
+    if (!qty) { fail('Enter the quantity you bought, with up to three decimals.', box); return null; }
+    if (sel.value === '+') { names.add(name.toLowerCase()); out.push({ name, unit: $('[name=newunit]', row).value.trim(), qty }); } else out.push({ product_id: sel.value, qty });
+  }
+  if (!out.length) { fail('Add the product you bought, or untick Stock purchase.'); return null; }
+  return out;
+}
 const prodRow = () => `<div class="pline"><select name="prod" aria-label="Product">${productOptions()}</select><input name="qty" inputmode="decimal" autocomplete="off" placeholder="Quantity" aria-label="Quantity"><button type="button" class="icon" data-act="drop-prod" aria-label="Remove this product">${icon('close')}</button></div>`;
 // The products chosen in a form, or null after showing what is wrong.
 function pickedProducts(f, fail) {
@@ -362,7 +388,7 @@ async function refreshStock(f) {
 }
 const formHead = (title) => `<div class="dhead"><h2 id="entry-title">${title}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>`;
 function openProduct(p) {
-  dlg.innerHTML = `<form id="product-form" novalidate data-id="${esc(p?.id ?? '')}">${formHead(p ? 'Edit product' : 'Add product')}<div class="fields"><label class="full">Product name<input name="name" maxlength="80" autocomplete="off" value="${esc(p?.name)}"></label>
+  dlg.innerHTML = `<form id="product-form" novalidate data-id="${esc(p?.id ?? '')}">${formHead(p ? 'Edit product' : 'Add product')}<div class="fields"><label class="full">Product name<input name="name" maxlength="80" autocomplete="off" value="${esc(p?.name)}"></label><label class="full">Category<select name="category_id">${officeOptions(p?.category_id)}</select></label>
   <label ${p ? 'class="full"' : ''}>Unit (optional)<input name="unit" maxlength="20" autocomplete="off" placeholder="kg, bag, piece" value="${esc(p?.unit)}"></label>${p ? '' : '<label>Quantity you have now<input name="qty" inputmode="decimal" autocomplete="off" placeholder="0"></label>'}</div>
   <p class="err" role="alert"></p><div class="dfoot">${p ? `<button type="button" class="quiet danger" data-act="drop-product" data-id="${esc(p.id)}">Remove</button>` : ''}<button class="primary">${p ? 'Save changes' : 'Add product'}</button></div></form>`;
   dlg.showModal(); $('[name=name]', dlg).focus();
@@ -372,9 +398,11 @@ async function saveProduct(f) {
   if (!name) return fail('Type the product name.', f.elements.name);
   if (products().some((p) => p.id !== id && p.name.toLowerCase() === name.toLowerCase())) return fail(`${name} is already in your stock.`, f.elements.name);
   if (qty === null) return fail('Enter a plain quantity, with up to three decimals.', f.qty);
+  if (f.category_id.tagName === 'INPUT' && !f.category_id.value.trim()) return fail('Type a name for the new category.', f.category_id);
   await submit(f, async () => {
-    if (id) { const saved = await store.updateProduct(id, name, unit); S.products = S.products.map((p) => (p.id === id ? saved : p)); }
-    else { const got = await store.addProduct({ name, unit, qty, on_date: today() }); S.products.push(got.product); S.moves.push(...got.moves); }
+    const category_id = await officeId(f.category_id);
+    if (id) { const saved = await store.updateProduct(id, { name, unit, category_id }); S.products = S.products.map((p) => (p.id === id ? saved : p)); }
+    else { const got = await store.addProduct({ name, unit, category_id, qty, on_date: today() }); S.products.push(got.product); S.moves.push(...got.moves); }
     return id ? 'Changes saved' : `${name} added`;
   }, (x) => (x?.code === 'duplicate' ? `${name} is already in your stock.` : explain(x)));
 }
@@ -582,7 +610,7 @@ function report() {
   const line = (name, vals, total, cls = '') => `<tr class="${cls}"><th scope="row">${name}</th>${vals.map(num).join('')}${num(total)}</tr>`;
   const block = (kind, title) => `<tr class="group"><th scope="rowgroup" colspan="14">${title}</th></tr>` + C.byCategory(list, kind).map(({ id, sum }) => {
     const mine = list.filter((e) => e.kind === kind && (e.category_id || '') === id);
-    return line(esc(catName(id)), months.map((m) => C.totals(mine.filter((e) => e.occurred_on.startsWith(m)))[kind]), sum);
+    return line(esc(catLabel(id)), months.map((m) => C.totals(mine.filter((e) => e.occurred_on.startsWith(m)))[kind]), sum);
   }).join('') + line(`Total ${title.toLowerCase()}`, by.map((m) => m[kind]), t[kind], 'sum');
   return `<div class="head"><h1>Report</h1>${periodBar(true)}</div>
   ${list.length ? `<section><div class="row"><h2>Profit and loss by month, ${C.fyLabel(fy)}</h2><button class="quiet" data-act="csv-year">Download CSV</button></div>
@@ -595,8 +623,8 @@ function report() {
 
 const rateBox = (v, label) => `<span class="rate"><input name="rate" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${label}" value="${v}"><i>% GST</i></span>`;
 const noGst = (c) => (Number(c.gst_rate) ? S.entries.filter((e) => e.kind === 'income' && e.category_id === c.id && !Number(e.gst)).length : 0);
-const categories = () => `<div class="head"><h2>Categories</h2></div><div class="cols">${[['income', 'Income'], ['expense', 'Expenses']].map(([kind, title]) => `<section><h2>${title}</h2>${kind === 'income' ? '<p class="hint">Set the GST % you pay the government on each kind of income. New bills use it. Saved bills keep their GST.</p>' : ''}
-  <ul class="cats ${kind === 'income' ? 'rates' : ''}">${catsOf(kind).map((c) => { const n = S.entries.filter((e) => e.category_id === c.id).length; return `<li><form data-form="rename" data-id="${esc(c.id)}"><input name="name" maxlength="60" aria-label="Category name" value="${esc(c.name)}">${kind === 'income' ? rateBox(Number(c.gst_rate) || '', `GST % for ${esc(c.name)}`) : ''}<button class="quiet save">Save</button></form><small>${n} ${n === 1 ? 'entry' : 'entries'}</small><button class="quiet" data-act="delcat" data-id="${esc(c.id)}" data-n="${n}" aria-label="Delete ${esc(c.name)}">Delete</button>${noGst(c) ? `<button class="quiet wide" data-act="apply-gst" data-id="${esc(c.id)}">Add ${Number(c.gst_rate)}% GST to ${noGst(c)} saved ${noGst(c) === 1 ? 'entry' : 'entries'} without GST</button>` : ''}</li>`; }).join('')}</ul>
+const categories = () => `<div class="head"><h2>Categories</h2></div><div class="cols">${[['income', 'Income'], ['expense', 'Expenses'], ['office', 'Office']].map(([kind, title]) => `<section><h2>${title}</h2>${kind === 'income' ? '<p class="hint">Set the GST % you pay the government on each kind of income. New bills use it. Saved bills keep their GST.</p>' : kind === 'office' ? '<p class="hint">For office entries and for the products in Stock.</p>' : ''}
+  <ul class="cats ${kind === 'income' ? 'rates' : ''}">${catsOf(kind).map((c) => { const n = S.entries.filter((e) => e.category_id === c.id).length, k = products().filter((p) => p.category_id === c.id).length; return `<li><form data-form="rename" data-id="${esc(c.id)}"><input name="name" maxlength="60" aria-label="Category name" value="${esc(c.name)}">${kind === 'income' ? rateBox(Number(c.gst_rate) || '', `GST % for ${esc(c.name)}`) : ''}<button class="quiet save">Save</button></form><small>${n} ${n === 1 ? 'entry' : 'entries'}${k ? `, ${k} ${k === 1 ? 'product' : 'products'}` : ''}</small><button class="quiet" data-act="delcat" data-id="${esc(c.id)}" data-n="${n + k}" aria-label="Delete ${esc(c.name)}">Delete</button>${noGst(c) ? `<button class="quiet wide" data-act="apply-gst" data-id="${esc(c.id)}">Add ${Number(c.gst_rate)}% GST to ${noGst(c)} saved ${noGst(c) === 1 ? 'entry' : 'entries'} without GST</button>` : ''}</li>`; }).join('')}</ul>
   <form data-form="newcat" data-kind="${kind}" class="newcat"><input name="name" maxlength="60" aria-label="New ${kind} category" placeholder="New category" required>${kind === 'income' ? rateBox('', 'GST % for the new category') : ''}<button class="quiet">Add</button></form></section>`).join('')}</div>`;
 
 function render() {
@@ -631,9 +659,9 @@ const dlg = $('#entry');
 let editing = null, saving = false;
 function openEntry(e, preset) {
   editing = e?.id ?? null;
-  const office = !e?.bill_id && !preset?.bill_id, v = e ?? { kind: office ? 'expense' : 'income', amount: '', gst: 0, occurred_on: today(), category_id: null, party: '', note: '', method: 'UPI', paid: true, ...preset };
+  const office = !e?.bill_id && !preset?.bill_id, v = e ?? { kind: office ? 'expense' : 'income', amount: '', gst: 0, occurred_on: today(), category_id: null, party: '', note: '', method: 'UPI', paid: true, ...preset }, bought = e ? S.moves.filter((m) => m.entry_id === e.id) : [];
   dlg.innerHTML = `<form id="entry-form" novalidate ${office ? 'data-office="1"' : ''}><div class="dhead"><h2 id="entry-title">${e ? 'Edit entry' : office ? 'Office entry' : 'Add entry'}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
-  <div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend>${[['income', 'Income'], ['expense', 'Expense']].map(([k, n]) => `<label><input type="radio" name="kind" value="${k}" ${v.kind === k ? 'checked' : v.labourer_id || v.settled ? 'disabled' : ''}><span>${n}</span></label>`).join('')}</fieldset>
+  <div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend>${[['income', 'Income'], ['expense', 'Expense']].map(([k, n]) => `<label><input type="radio" name="kind" value="${k}" ${v.kind === k ? 'checked' : v.labourer_id || v.settled || bought.length ? 'disabled' : ''}><span>${n}</span></label>`).join('')}</fieldset>
   <label class="full">Amount in rupees<input class="money" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(v.amount)}"></label>
   <label>Date<input name="occurred_on" type="date" required value="${esc(v.occurred_on)}"></label>
   <label>Category<select name="category_id"></select></label>
@@ -641,6 +669,7 @@ function openEntry(e, preset) {
   <label class="full"><span id="party-label"></span><input name="party" maxlength="120" list="parties" autocomplete="off" value="${esc(v.party)}"></label><datalist id="parties"></datalist>
   <label>Payment method<select name="method">${METHODS.map((m) => `<option ${m === v.method ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
   <label>GST in rupees (optional)<input name="gst" inputmode="decimal" autocomplete="off" placeholder="0" ${!e || (Number(v.gst) && C.paise(v.gst) === C.gstOn(C.paise(v.amount), rateOf(v.category_id))) ? 'data-auto="1"' : ''} value="${Number(v.gst) ? esc(v.gst) : ''}"></label><p class="full" id="gst-tip"></p>
+  ${office && !e ? `<div class="full buy" id="buy"><label class="check"><input type="checkbox" name="stock">Stock purchase: add this to my stock</label><fieldset class="lines" hidden><legend>Products bought</legend>${buyRow()}<div class="row"><button type="button" class="quiet" data-act="add-buy">Add another product</button></div></fieldset></div>` : ''}${bought.length ? `<p class="hint full">Added to stock: ${esc(bought.map((m) => `${productOf(m.product_id)?.name ?? 'Product'}, ${qtyText(C.milli(m.qty), productOf(m.product_id))}`).join('; '))}. Deleting this entry takes it out again.</p>` : ''}
   <label class="full">Note (optional)<input name="note" maxlength="1000" autocomplete="off" value="${esc(v.note)}"></label>
   ${v.settled ? `<p class="hint full">${money(v.settled)} ${v.kind === 'income' ? 'received' : 'paid'} so far. Add or remove payments on the bill's page.</p>` : `<label class="check full"><input type="checkbox" name="paid" ${v.paid ? 'checked' : ''}><span id="paid-label"></span></label>`}</div>
   <p class="err" role="alert"></p><div class="dfoot">${e ? '<button type="button" class="quiet danger" data-act="delete">Delete</button>' : ''}<button class="primary">${e ? 'Save changes' : 'Add entry'}</button></div></form>`;
@@ -650,7 +679,13 @@ function openEntry(e, preset) {
 }
 function syncKind(selected) {
   const f = $('#entry-form'), inc = f.kind.value === 'income';
-  f.category_id.innerHTML = '<option value="">No category</option>' + catsOf(f.kind.value).map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const office = !!f.dataset.office, box = f.category_id; selected ??= office ? box.value : undefined;
+  if (box.tagName === 'SELECT') { // office entries use office categories; older ones may still have an income or expense category
+    const own = catsOf(f.kind.value).map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    box.innerHTML = office ? officeOptions(selected) + (editing ? `<optgroup label="${inc ? 'Income' : 'Expenses'}">${own}</optgroup>` : '')
+      : `<option value="">No category</option>${own}${catsOf('office').filter((c) => c.id === selected).map((c) => `<option value="${esc(c.id)}" selected>${esc(c.name)} (office)</option>`).join('')}`;
+  }
+  if ($('#buy')) $('#buy').hidden = inc;
   syncGst();
   $('#party-label').textContent = f.dataset.office ? (inc ? 'Received from (optional)' : 'Paid to (optional)') : inc ? 'Customer (optional)' : 'Supplier (optional)';
   if ($('#paid-label')) $('#paid-label').textContent = inc ? 'Money received in full' : 'Paid in full';
@@ -677,15 +712,20 @@ async function saveEntry(f) {
   if (gst === null || gst >= amount) return fail('GST must be a number smaller than the amount.', f.gst);
   if (!f.occurred_on.value) return fail('Choose a date.', f.occurred_on);
   if (no && !bill) return fail('No bill has that number. Make the bill first, or leave this empty.', f.bill);
-  const data = { bill_id: bill?.id ?? null, kind: f.kind.value, amount, gst, occurred_on: f.occurred_on.value, category_id: f.category_id.value || null, party: f.party.value.trim(), note: f.note.value.trim(), method: f.method.value, paid: f.paid ? f.paid.checked : had >= C.paise(amount) };
+  if (f.category_id.tagName === 'INPUT' && !f.category_id.value.trim()) return fail('Type a name for the new category.', f.category_id);
+  const buys = f.stock?.checked && f.kind.value === 'expense' ? pickedBuys(f, fail) : []; if (!buys) return;
+  const data = { bill_id: bill?.id ?? null, kind: f.kind.value, amount, gst, occurred_on: f.occurred_on.value, category_id: null, party: f.party.value.trim(), note: f.note.value.trim(), method: f.method.value, paid: f.paid ? f.paid.checked : had >= C.paise(amount) };
   saving = true;
   await busy($('.dfoot .primary', f), async () => {
     try {
-      const saved = editing ? await store.updateEntry(editing, data) : await store.addEntry(data);
+      data.category_id = await officeId(f.category_id);
+      let saved;
+      if (buys.length) { const got = await store.addPurchase(data, buys); saved = got.entry; S.products.push(...got.products); S.moves.push(...got.moves); }
+      else saved = editing ? await store.updateEntry(editing, data) : await store.addEntry(data);
       S.entries = S.entries.filter((e) => e.id !== saved.id).concat(saved); sortEntries();
       const was = editing; dlg.close(); render();
-      toast(`${was ? 'Changes saved' : `${data.kind === 'income' ? 'Income' : 'Expense'} added`}${S.bill || C.inPeriod(saved, S.period) ? '' : ` in ${monthName(saved.occurred_on.slice(0, 7))}`}`);
-    } catch (x) { fail(explain(x)); }
+      toast(`${was ? 'Changes saved' : `${data.kind === 'income' ? 'Income' : 'Expense'} ${buys.length ? 'and stock ' : ''}added`}${S.bill || C.inPeriod(saved, S.period) ? '' : ` in ${monthName(saved.occurred_on.slice(0, 7))}`}`);
+    } catch (x) { fail(x?.code === 'duplicate' && buys.length ? 'One of these products is already in your stock. Reload the page, then choose it from the list.' : explain(x)); }
   });
   saving = false;
 }
@@ -713,7 +753,8 @@ const acts = {
   'change-stock': (b) => openStock(productOf(b.dataset.id)),
   'bill-product': openBillProduct,
   'add-prod': (b) => { b.parentElement.insertAdjacentHTML('beforebegin', prodRow()); $('select', b.parentElement.previousElementSibling).focus(); },
-  'drop-prod': (b) => { const box = b.closest('.lines'); b.closest('.pline').remove(); $('[data-act=add-prod]', box).focus(); },
+  'drop-prod': (b) => { const box = b.closest('.lines'); b.closest('.pline').remove(); $('[data-act=add-prod],[data-act=add-buy]', box).focus(); },
+  'add-buy': (b) => { b.parentElement.insertAdjacentHTML('beforebegin', buyRow()); $('select', b.parentElement.previousElementSibling).focus(); },
   'drop-product': async (b) => {
     const p = productOf(b.dataset.id), left = stockLeft(p.id);
     if (!armed(b, left ? `${qtyText(left, p)} left. Remove?` : 'Remove?')) return;
@@ -751,7 +792,7 @@ const acts = {
     const n = Number(b.dataset.n), id = S.bill;
     if (!armed(b, n ? `Delete bill and ${n} ${n === 1 ? 'entry' : 'entries'}?` : 'Delete for good?')) return;
     saving = true;
-    try { await busy(b, () => store.deleteBill(id)); S.bills = S.bills.filter((x) => x.id !== id); S.billQ = ''; S.entries = S.entries.filter((e) => e.bill_id !== id); const back = S.moves.some((m) => m.bill_id === id); S.moves = S.moves.filter((m) => m.bill_id !== id); dlg.close(); location.hash = 'bills'; toast(back ? 'Bill deleted. Its products are back in stock.' : 'Bill deleted'); }
+    try { await busy(b, () => store.deleteBill(id)); S.bills = S.bills.filter((x) => x.id !== id); S.billQ = ''; const mine = new Set(S.entries.filter((e) => e.bill_id === id).map((e) => e.id)); S.entries = S.entries.filter((e) => e.bill_id !== id); const back = S.moves.some((m) => m.bill_id === id); S.moves = S.moves.filter((m) => m.bill_id !== id && !mine.has(m.entry_id)); dlg.close(); location.hash = 'bills'; toast(back ? 'Bill deleted. Its products are back in stock.' : 'Bill deleted'); }
     catch (x) { $('.err', dlg).textContent = explain(x); } finally { saving = false; }
   },
   edit: (b) => openEntry(S.entries.find((e) => e.id === b.dataset.id)),
@@ -767,11 +808,11 @@ const acts = {
     if (e.bill_id && !isLabour(e) && C.due(e)) { const got = await store.addPayment({ bill_id: e.bill_id, kind: e.kind, entry_id: e.id, amount: C.due(e) / 100, paid_on: today() }); S.payments.push(...got.payments); e.paid = true; render(); toast('Marked as settled'); return; }
     const saved = await store.updateEntry(b.dataset.id, { paid: true }); S.entries = S.entries.map((e) => (e.id === saved.id ? saved : e)); render(); toast('Marked as settled'); }),
   delete: async (b) => {
-    const had = S.entries.find((e) => e.id === editing)?.settled;
-    if (!armed(b, had ? `Delete with ${money(had)} of payments?` : 'Delete for good?')) return;
+    const had = S.entries.find((e) => e.id === editing)?.settled, stocked = S.moves.some((m) => m.entry_id === editing);
+    if (!armed(b, stocked ? 'Delete and take out of stock?' : had ? `Delete with ${money(had)} of payments?` : 'Delete for good?')) return;
     saving = true;
-    try { await busy(b, () => store.deleteEntry(editing)); S.entries = S.entries.filter((e) => e.id !== editing); dlg.close(); render(); toast('Entry deleted'); }
-    catch (x) { $('.err', dlg).textContent = explain(x); } finally { saving = false; }
+    try { await busy(b, () => store.deleteEntry(editing)); S.entries = S.entries.filter((e) => e.id !== editing); S.moves = S.moves.filter((m) => m.entry_id !== editing); dlg.close(); render(); toast(stocked ? 'Entry deleted and taken out of stock' : 'Entry deleted'); }
+    catch (x) { $('.err', dlg).textContent = x?.code === 'stock' ? 'Some of this stock is already used, so this entry cannot be deleted.' : explain(x); } finally { saving = false; }
   },
   'use-gst': () => { const f = $('#entry-form'); f.gst.dataset.auto = '1'; syncGst(); },
   'apply-gst': async (b) => {
@@ -784,7 +825,7 @@ const acts = {
     const n = Number(b.dataset.n);
     if (!armed(b, n ? `Delete? ${n} will have no category` : 'Delete for good?')) return;
     await busy(b, () => store.deleteCategory(b.dataset.id));
-    S.cats = S.cats.filter((c) => c.id !== b.dataset.id); S.entries.forEach((e) => { if (e.category_id === b.dataset.id) e.category_id = null; });
+    S.cats = S.cats.filter((c) => c.id !== b.dataset.id); S.entries.forEach((e) => { if (e.category_id === b.dataset.id) e.category_id = null; }); S.products.forEach((p) => { if (p.category_id === b.dataset.id) p.category_id = null; });
     render(); toast('Category deleted');
   },
 };
@@ -804,7 +845,13 @@ document.addEventListener('change', (ev) => {
   if (t.name === 'lab') { if (t.form.id === 'bill-form') { billSum(); pickLabel(t.form); } else labourSum(); }
   if (t.name === 'day') labourDay();
   if (t.name === 'adv_kind' || t.name === 'who') syncAdvance();
-  if (t.name === 'category_id') syncGst();
+  if (t.name === 'category_id') {
+    const f = t.form;
+    if (t.value === '+' && t.tagName === 'SELECT') { t.outerHTML = '<input name="category_id" maxlength="60" autocomplete="off" placeholder="New category name">'; f.category_id.focus(); }
+    if (f.id === 'entry-form') syncGst();
+  }
+  if (t.name === 'stock') { const box = t.closest('.buy').querySelector('.lines'); box.hidden = !t.checked; if (t.checked && !$('.pline', box)) $('[data-act=add-buy]', box).click(); }
+  if (t.name === 'prod' && t.closest('.buy')) { const row = t.closest('.pline'), fresh = t.value === '+'; for (const n of ['newname', 'newunit']) $(`[name=${n}]`, row).hidden = !fresh; $(fresh ? '[name=newname]' : '[name=qty]', row).focus(); }
   if (t.name === 'cat') {
     delete t.closest('.line').dataset.auto; billSum();
     if (t.value === '+' && t.tagName === 'SELECT') { t.outerHTML = `<input name="cat" maxlength="60" autocomplete="off" placeholder="New category name" aria-label="New category name">`; $('.line input[name=cat]:placeholder-shown', dlg)?.focus(); }

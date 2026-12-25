@@ -1,7 +1,7 @@
 // Sample data for `npm run dev:sample`. Never served by the real site.
 const sleep = () => new Promise((r) => setTimeout(r, 120));
 let n = 0; const id = () => `m${++n}`;
-const cats = [['income','Sales'],['income','Services'],['expense','Rent'],['expense','Salaries'],['expense','Purchases'],['expense','Transport'],['expense','Labour'],['expense','Software and phone']].map(([kind,name]) => ({ id: id(), kind, name, gst_rate: '0.00' }));
+const cats = [['income','Sales'],['income','Services'],['expense','Rent'],['expense','Salaries'],['expense','Purchases'],['expense','Transport'],['expense','Labour'],['expense','Software and phone'],['office','Tea and snacks'],['office','Building materials']].map(([kind,name]) => ({ id: id(), kind, name, gst_rate: '0.00' }));
 const c = (name) => cats.find((x) => x.name === name).id;
 let entries = [];
 const add = (occurred_on, kind, amount, cat, party, paid = true, gst = 0, note = '', method = 'UPI') => entries.push({ id: id(), occurred_on, kind, amount, category_id: c(cat), party, paid, gst, note, method, created_at: occurred_on });
@@ -23,18 +23,19 @@ bill('101', 'Kumar Stores', `${ym0}-03`, 50000, [['Purchases', 30000], ['Transpo
 bill('102', 'Anbu Hardware', `${ym0}-10`, 18000, [['Purchases', 19500]], false);
 const people = [['Mani', 800], ['Ravi', 700.5], ['Selvi Annamalai Perumal', 650]].map(([name, salary]) => ({ id: id(), name, salary: salary.toFixed(2), active: true }));
 let payments = [], advances = [];
-const products = [['Cement', 'bag'], ['Copper wire', 'm'], ['A very long product name for a galvanised iron pipe', '']].map(([name, unit]) => ({ id: id(), name, unit, active: true }));
+const products = [['Cement', 'bag'], ['Copper wire', 'm'], ['A very long product name for a galvanised iron pipe', '']].map(([name, unit], i) => ({ id: id(), name, unit, active: true, category_id: i ? null : cats.at(-1).id }));
 let moves = [[0, 40], [1, 120.5], [0, -4]].map(([i, qty]) => ({ id: id(), product_id: products[i].id, bill_id: qty < 0 ? bills[0].id : null, qty: qty.toFixed(3), on_date: `${ym0}-01`, note: qty > 0 ? 'Opening stock' : '', created_at: new Date().toISOString() }));
 const checkStock = (list) => { for (const p of products) if (list.filter((m) => m.product_id === p.id).reduce((s, m) => s + Math.round(m.qty * 1000), 0) < 0) throw Object.assign(new Error('x'), { code: 'stock' }); };
-const move = (d) => ({ id: id(), bill_id: null, note: '', created_at: new Date().toISOString(), ...d });
+const move = (d) => ({ id: id(), bill_id: null, entry_id: null, note: '', created_at: new Date().toISOString(), ...d });
 const swap = (a, b) => a.splice(0, a.length, ...structuredClone(b));
 const mark = (e, amount, paid_on, batch) => { const p = { id: id(), batch, entry_id: e.id, amount: String(amount), paid_on, created_at: new Date().toISOString() }; payments.push(p); return p; };
 const rest = (e) => Math.round(e.amount * 100) - payments.filter((p) => p.entry_id === e.id).reduce((s, p) => s + Math.round(p.amount * 100), 0);
 export const store = {
   products: async () => { await sleep(); return structuredClone(products); },
   moves: async () => { await sleep(); return structuredClone(moves); },
-  addProduct: async (d) => { await sleep(); const p = { id: id(), name: d.name, unit: d.unit, active: true }, m = d.qty ? [move({ product_id: p.id, qty: d.qty, on_date: d.on_date, note: 'Opening stock' })] : []; products.push(p); moves.push(...m); return structuredClone({ product: p, moves: m }); },
-  updateProduct: async (i, name, unit) => { await sleep(); return structuredClone(Object.assign(products.find((p) => p.id === i), { name, unit })); },
+  addProduct: async (d) => { await sleep(); const p = { id: id(), name: d.name, unit: d.unit, category_id: d.category_id, active: true }, m = d.qty ? [move({ product_id: p.id, qty: d.qty, on_date: d.on_date, note: 'Opening stock' })] : []; products.push(p); moves.push(...m); return structuredClone({ product: p, moves: m }); },
+  updateProduct: async (i, d) => { await sleep(); return structuredClone(Object.assign(products.find((p) => p.id === i), d)); },
+  addPurchase: async (d, list) => { await sleep(); if (window.failSave) throw new Error('Failed to fetch'); const e = { id: id(), created_at: new Date().toISOString(), ...d }, fresh = [], ms = []; for (const x of list) { let i = x.product_id; if (!i) { i = id(); fresh.push({ id: i, name: x.name, unit: x.unit, active: true, category_id: d.category_id }); } ms.push(move({ product_id: i, entry_id: e.id, qty: x.qty, on_date: d.occurred_on })); } entries.push(e); products.push(...fresh); moves.push(...ms); return structuredClone({ entry: e, products: fresh, moves: ms }); },
   removeProduct: async (i) => { await sleep(); const used = moves.some((m) => m.product_id === i); if (used) products.find((p) => p.id === i).active = false; else products.splice(products.findIndex((p) => p.id === i), 1); return { id: i, deleted: !used }; },
   addMove: async (d) => { await sleep(); if (window.failSave) throw new Error('Failed to fetch'); const m = move(d); checkStock([...moves, m]); moves.push(m); return structuredClone(m); },
   deleteMove: async (i) => { await sleep(); const next = moves.filter((m) => m.id !== i); checkStock(next); moves = next; return { id: i }; },
@@ -62,9 +63,9 @@ export const store = {
   categories: async () => { await sleep(); return structuredClone(cats); },
   addEntry: async (e) => { await sleep(); if (window.failSave) throw new Error('Failed to fetch'); const r = { id: id(), created_at: new Date().toISOString(), ...e }; entries.push(r); return structuredClone(r); },
   updateEntry: async (i, e) => { await sleep(); return structuredClone(Object.assign(entries.find((x) => x.id === i), e)); },
-  deleteEntry: async (i) => { await sleep(); entries = entries.filter((x) => x.id !== i); return { id: i }; },
+  deleteEntry: async (i) => { await sleep(); const next = moves.filter((m) => m.entry_id !== i); checkStock(next); moves = next; entries = entries.filter((x) => x.id !== i); return { id: i }; },
   addCategories: async (l) => { await sleep(); const r = l.filter((x) => !cats.some((y) => y.kind === x.kind && y.name === x.name)).map((x) => ({ id: id(), ...x, gst_rate: Number(x.gst_rate || 0).toFixed(2) })); cats.push(...r); return structuredClone(r); },
   renameCategory: async (i, name, r) => { await sleep(); return structuredClone(Object.assign(cats.find((x) => x.id === i), { name }, r != null && { gst_rate: Number(r).toFixed(2) })); },
   applyGst: async (i) => { await sleep(); const r = Number(cats.find((x) => x.id === i).gst_rate); return entries.filter((e) => e.category_id === i && e.kind === 'income' && !Number(e.gst)).map((e) => { e.gst = (Math.round(e.amount * r) / 100).toFixed(2); return { id: e.id, gst: e.gst }; }); },
-  deleteCategory: async (i) => { await sleep(); cats.splice(cats.findIndex((x) => x.id === i), 1); return { id: i }; },
+  deleteCategory: async (i) => { await sleep(); for (const x of [...entries, ...products]) if (x.category_id === i) x.category_id = null; cats.splice(cats.findIndex((x) => x.id === i), 1); return { id: i }; },
 };

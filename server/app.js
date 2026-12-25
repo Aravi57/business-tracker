@@ -10,8 +10,8 @@ const CATEGORY = 'id, kind, name, gst_rate::text';
 const ADVANCE = 'id, labourer_id, kind, amount::text, on_date::text, note, created_at';
 const USED = 'exists (select 1 from bt_entries e where e.labourer_id = l.id) or exists (select 1 from bt_advances a where a.labourer_id = l.id)';
 const LEFT = `(select coalesce(sum(case kind when 'given' then amount else -amount end), 0) from bt_advances where labourer_id = `;
-const PRODUCT = 'id, name, unit, active';
-const MOVE = 'id, product_id, bill_id, qty::text, on_date::text, note, created_at';
+const PRODUCT = 'id, name, unit, active, category_id';
+const MOVE = 'id, product_id, bill_id, entry_id, qty::text, on_date::text, note, created_at';
 const PAYMENT = 'id, batch, entry_id, amount::text, paid_on::text, created_at';
 const LABOURER = 'id, name, salary::text, active';
 const ROW = 'kind text, amount numeric, gst numeric, occurred_on date, category_id uuid, labourer_id uuid, party text, note text, method text, paid boolean';
@@ -53,10 +53,10 @@ export function createApp({ query, origins }) {
     },
     products: () => rows(`select ${PRODUCT} from bt_products order by lower(name), id`),
     moves: () => rows(`select ${MOVE} from bt_stock_moves order by on_date desc, created_at desc, id`),
-    addProduct: async ({ name, unit, qty, on_date }) => one(await rows(`with p as (insert into bt_products (name, unit) values ($1, $2) returning ${PRODUCT}),
+    addProduct: async ({ name, unit, category_id, qty, on_date }) => one(await rows(`with p as (insert into bt_products (name, unit, category_id) values ($1, $2, $5) returning ${PRODUCT}),
         m as (insert into bt_stock_moves (product_id, qty, on_date, note) select id, $3::numeric, $4::date, 'Opening stock' from p where $3::numeric > 0 returning ${MOVE})
-      select (select row_to_json(p) from p) as product, (select coalesce(json_agg(m), '[]') from m) as moves`, [name, unit ?? '', qty ?? 0, on_date])),
-    updateProduct: async ({ id, name, unit }) => one(await rows(`update bt_products set name = $2, unit = $3 where id = $1 returning ${PRODUCT}`, [id, name, unit ?? ''])),
+      select (select row_to_json(p) from p) as product, (select coalesce(json_agg(m), '[]') from m) as moves`, [name, unit ?? '', qty ?? 0, on_date, category_id ?? null])),
+    updateProduct: async ({ id, name, unit, category_id }) => one(await rows(`update bt_products set name = $2, unit = $3, category_id = $4 where id = $1 returning ${PRODUCT}`, [id, name, unit ?? '', category_id ?? null])),
     // Bills still need the name, so only a product without any history is really deleted.
     removeProduct: async ({ id }) => one(await rows(`with gone as (delete from bt_products p where id = $1 and not exists (select 1 from bt_stock_moves m where m.product_id = p.id) returning id),
         hidden as (update bt_products p set active = false where id = $1 and exists (select 1 from bt_stock_moves m where m.product_id = p.id) returning id)
@@ -117,6 +117,17 @@ export function createApp({ query, origins }) {
       const f = pick(data);
       if (!f.length) throw new Fail(400, 'invalid', 'Nothing to add');
       return one(await rows(`insert into bt_entries (${f}) values (${f.map((_, i) => `$${i + 1}`)}) returning ${ENTRY}`, f.map((k) => data[k])));
+    },
+    // An expense and the stock it bought, saved together. A product without a product_id is new and takes the entry's category.
+    addPurchase: async ({ data, products }) => {
+      const f = pick(data), list = (products ?? []).map((p) => ({ id: p.product_id ?? randomUUID(), fresh: !p.product_id, name: p.name, unit: p.unit ?? '', qty: p.qty }));
+      if (data?.kind !== 'expense' || !list.length || list.some((p) => !(Number(p.qty) > 0))) throw new Fail(400, 'invalid', 'Not a purchase');
+      const n = f.length;
+      return one(await rows(`with e as (insert into bt_entries (${f}) values (${f.map((_, i) => `$${i + 1}`)}) returning ${ENTRY}
+        ), x as (select * from jsonb_to_recordset($${n + 1}::jsonb) as x(id uuid, fresh boolean, name text, unit text, qty numeric)
+        ), p as (insert into bt_products (id, name, unit, category_id) select x.id, x.name, x.unit, e.category_id from x, e where x.fresh returning ${PRODUCT}
+        ), m as (insert into bt_stock_moves (product_id, entry_id, qty, on_date) select x.id, e.id, x.qty, e.occurred_on::date from x, e returning ${MOVE}
+        ) select (select row_to_json(e) from e) as entry, (select coalesce(json_agg(p), '[]') from p) as products, (select json_agg(m) from m) as moves`, [...f.map((k) => data[k]), JSON.stringify(list)]));
     },
     updateEntry: async ({ id, data }) => {
       const f = pick(data);

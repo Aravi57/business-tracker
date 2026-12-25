@@ -153,3 +153,38 @@ test('a backup restores everything exactly, and a bad file changes nothing', asy
   await mine('deleteBill', { id: file.bills.find((b) => b.bill_no === 'B1').id }); await mine('addProduct', { name: 'Extra', unit: '', qty: 1, on_date: day });
   assert.equal((await mine('restore', { file })).data.bills, file.bills.length); assert.deepEqual(await all(), before);
 });
+test('office categories fit income, expenses and products, the others only their own kind', async () => {
+  const [off, inc] = (await mine('addCategories', { list: [{ kind: 'office', name: 'Tea' }, { kind: 'income', name: 'Tea' }] })).data;
+  assert.equal((await mine('addCategories', { list: [{ kind: 'office', name: 'x', gst_rate: 5 }] })).status, 400); assert.equal((await mine('addCategories', { list: [{ kind: 'other', name: 'x' }] })).status, 400);
+  const add = (kind, category_id) => mine('addEntry', { data: { ...base, kind, category_id } }), a = await add('expense', off.id), b = await add('income', off.id);
+  assert.deepEqual([a.status, b.status, (await add('expense', inc.id)).status], [200, 200, 400]);
+  assert.equal((await mine('updateEntry', { id: a.data.id, data: { category_id: inc.id } })).status, 400); assert.equal((await mine('updateEntry', { id: a.data.id, data: { paid: true } })).status, 200);
+  const { product } = (await mine('addProduct', { name: 'Cups', unit: '', category_id: off.id, qty: 0, on_date: '2026-12-25' })).data; assert.equal(product.category_id, off.id);
+  await mine('deleteCategory', { id: off.id });
+  assert.equal((await mine('products')).data.find((p) => p.id === product.id).category_id, null); assert.ok((await mine('entries')).data.filter((e) => [a.data.id, b.data.id].includes(e.id)).every((e) => e.category_id === null));
+  for (const x of [a, b]) await mine('deleteEntry', { id: x.data.id }); await mine('removeProduct', { id: product.id }); await mine('deleteCategory', { id: inc.id });
+});
+test('a stock purchase saves the expense and the stock together', async () => {
+  const cat = (await mine('addCategories', { list: [{ kind: 'office', name: 'Stock' }] })).data[0], data = { ...base, kind: 'expense', gst: 0, category_id: cat.id }, buy = (products, d) => mine('addPurchase', { data: { ...data, ...d }, products });
+  const count = async () => [(await mine('entries')).data.length, (await mine('products')).data.length, (await mine('moves')).data.length], start = await count();
+  const got = (await buy([{ name: 'Glue', unit: 'l', qty: 2.5 }])).data, glue = got.products[0]; assert.deepEqual([glue.name, glue.category_id, got.moves[0].qty, got.moves[0].entry_id, got.moves[0].on_date, got.entry.amount], ['Glue', cat.id, '2.500', got.entry.id, '2026-12-25', '1234.50']);
+  const more = (await buy([{ product_id: glue.id, qty: 1 }, { name: 'Tape', qty: 3 }])).data; assert.deepEqual([more.products.length, more.moves.length], [1, 2]);
+  const now = await count();
+  for (const [p, d] of [[[], {}], [[{ product_id: glue.id, qty: 0 }], {}], [[{ product_id: cat.id, qty: 1 }], {}], [[{ product_id: glue.id, qty: 1 }], { kind: 'income' }], [[{ product_id: glue.id, qty: 1 }], { amount: 0 }], [[{ name: '', qty: 1 }], {}]]) assert.equal((await buy(p, d)).status, 400);
+  assert.equal((await buy([{ name: 'glue', qty: 1 }])).error.code, 'duplicate'); assert.deepEqual(await count(), now); // nothing half saved
+  const used = (await mine('addMove', { product_id: glue.id, qty: -3, on_date: '2026-12-25' })).data;
+  assert.equal((await mine('deleteEntry', { id: got.entry.id })).error.code, 'stock'); assert.deepEqual((await count())[0], now[0]);
+  await mine('deleteMove', { id: used.id }); assert.equal((await mine('deleteEntry', { id: got.entry.id })).status, 200); await mine('deleteEntry', { id: more.entry.id });
+  assert.equal((await mine('moves')).data.length, start[2]); for (const p of [glue.id, more.products[0].id]) assert.equal((await mine('removeProduct', { id: p })).data.deleted, true);
+  assert.deepEqual(await count(), start);
+});
+test('an older database moves to office categories and an older backup still restores', async () => {
+  const old = new PGlite(); await old.exec(schema);
+  const [{ conname }] = (await old.query("select conname from pg_constraint where conrelid = 'bt_entries'::regclass and confrelid = 'bt_categories'::regclass")).rows;
+  await old.exec(`alter table bt_entries drop constraint ${conname}; alter table bt_entries add foreign key (category_id, kind) references bt_categories (id, kind) on delete set null (category_id); insert into bt_categories (kind, name) values ('expense', 'Rent'); insert into bt_entries (kind, amount, occurred_on, category_id) select 'expense', 5, '2026-01-01', id from bt_categories`);
+  await old.exec(schema); await old.exec(schema);
+  await old.exec("insert into bt_categories (kind, name) values ('office', 'Rent'); insert into bt_entries (kind, amount, occurred_on, category_id) select 'income', 5, '2026-01-01', id from bt_categories where kind = 'office'; delete from bt_categories");
+  assert.equal((await old.query('select count(*)::int as n from bt_entries where category_id is null')).rows[0].n, 2); await old.close();
+  const before = (await mine('backup')).data, file = structuredClone(before); for (const p of file.products) delete p.category_id; for (const m of file.stock_moves) delete m.entry_id;
+  assert.equal((await mine('restore', { file })).status, 200); assert.equal((await mine('restore', { file: before })).status, 200);
+});
