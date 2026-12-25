@@ -33,7 +33,7 @@ const dayName = (iso) => at(iso).toLocaleDateString('en-IN', { weekday: 'short',
 // ---------- state ----------
 const today = () => C.isoDay(new Date());
 const route = () => { const [t, id = ''] = location.hash.slice(1).split('/'); return TABS.some(([x]) => x === t) ? { tab: t, bill: t === 'bills' ? id : '' } : { tab: 'overview', bill: '' }; };
-const fresh = () => ({ ...route(), entries: null, cats: [], bills: [], labourers: [], payments: [], billQ: '', error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
+const fresh = () => ({ ...route(), entries: null, cats: [], bills: [], labourers: [], payments: [], advances: [], billQ: '', error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
 const S = fresh();
 const catName = (id) => S.cats.find((c) => c.id === id)?.name ?? 'No category';
 const billOf = (id) => S.bills.find((b) => b.id === id);
@@ -76,13 +76,13 @@ async function load() {
   S.error = '';
   render();
   try {
-    let [entries, cats, bills, people, payments] = await Promise.all([store.entries(), store.categories(), store.bills(), store.labourers(), store.payments()]);
+    let [entries, cats, bills, people, payments, advances] = await Promise.all([store.entries(), store.categories(), store.bills(), store.labourers(), store.payments(), store.advances()]);
     if (!cats.length) {
       await store.addCategories(Object.entries(STARTERS).flatMap(([kind, names]) => names.map((name) => ({ kind, name }))));
       cats = await store.categories();
     }
     if (n !== loadNo) return;
-    S.entries = entries; S.cats = cats; S.bills = bills; S.labourers = people; S.payments = payments; sortEntries();
+    S.entries = entries; S.cats = cats; S.bills = bills; S.labourers = people; S.payments = payments; S.advances = advances; sortEntries();
   } catch (err) { if (n !== loadNo) return; S.error = explain(err); }
   render();
 }
@@ -309,6 +309,45 @@ async function labourCat() {
 }
 
 // ---------- labour list ----------
+// ---------- advances ----------
+const nameOf = (id) => S.labourers.find((l) => l.id === id)?.name ?? 'Name not given';
+const advanceLeft = (id) => C.advanceTotals(S.advances).find((a) => a.id === id)?.left ?? 0;
+function advancesPart() {
+  const all = C.advanceTotals(S.advances), sum = (k) => all.reduce((s, a) => s + a[k], 0), num = (v) => `<td>${v ? money(v) : '<span class="zero">0</span>'}</td>`;
+  const log = [...S.advances].sort((a, b) => b.on_date.localeCompare(a.on_date) || String(b.created_at).localeCompare(String(a.created_at)));
+  return `<section class="sheet"><div class="row gap"><h2>Advances</h2>${labourers().length || all.length ? '<button class="quiet" data-act="add-advance">Record advance</button>' : ''}</div>${!all.length ? `<p class="hint gap">${labourers().length ? 'Record money you lend to a labourer here. It is not counted as an expense.' : 'Add a labourer above first. Then you can record money you lend them.'}</p>` : `
+  <div class="scroll flat" tabindex="0" role="region" aria-label="Advances table"><table class="labour"><thead><tr><th scope="col">Labourer</th><th scope="col">Lent</th><th scope="col">Returned</th><th scope="col">Still owes</th></tr></thead><tbody>
+  ${all.map((a) => `<tr><th scope="row">${esc(nameOf(a.id))}</th>${num(a.given)}${num(a.returned)}<td>${a.left ? `<span class="tag">${money(a.left)}</span>` : '<span class="zero">0</span>'}</td></tr>`).join('')}
+  <tr class="sum final"><th scope="row">Total</th>${num(sum('given'))}${num(sum('returned'))}${num(sum('left'))}</tr></tbody></table></div>
+  <details class="log" ${S.advOpen ? 'open' : ''}><summary>All records (${log.length})</summary><ul class="list pays">${log.map((a) => `<li class="plain"><span class="what"><b>${esc(nameOf(a.labourer_id))}</b><small>${esc([dayShort(a.on_date), a.kind === 'given' ? 'Lent' : 'Returned', a.note].filter(Boolean).join(' · '))}</small></span><b>${money(C.paise(a.amount))}</b><button class="quiet" data-act="drop-advance" data-id="${esc(a.id)}" aria-label="Remove ${esc(nameOf(a.labourer_id))}, ${dayShort(a.on_date)}">Remove</button></li>`).join('')}</ul></details>`}</section>`;
+}
+function openAdvance() {
+  const who = S.labourers.filter((l) => l.active || advanceLeft(l.id) > 0).sort((a, b) => a.name.localeCompare(b.name));
+  dlg.innerHTML = `<form id="advance-form" novalidate><div class="dhead"><h2 id="entry-title">Record advance</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
+  <div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend><label><input type="radio" name="adv_kind" value="given" checked><span>Money lent</span></label><label><input type="radio" name="adv_kind" value="returned"><span>Money returned</span></label></fieldset>
+  <label class="full">Labourer<select name="who"><option value="">Choose labourer</option>${who.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select></label>
+  <p class="hint full" id="adv-tip" aria-live="polite"></p>
+  <label>Amount in rupees<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0"></label><label>Date<input name="on_date" type="date" value="${today()}"></label>
+  <label class="full">Note (optional)<input name="note" maxlength="200" autocomplete="off"></label></div><p class="err" role="alert"></p><div class="dfoot"><button class="primary">Save</button></div></form>`;
+  syncAdvance(); dlg.showModal(); $('[name=who]', dlg).focus();
+}
+function syncAdvance() {
+  const f = $('#advance-form'), back = f.adv_kind.value === 'returned', left = f.who.value ? advanceLeft(f.who.value) : null;
+  $('#adv-tip').textContent = [left === null ? '' : `${nameOf(f.who.value)} ${left ? `still owes ${money(left)}` : 'owes nothing now'}.`, back ? 'Use this when they give money back, or when you cut it from their salary.' : ''].filter(Boolean).join(' ');
+}
+async function saveAdvance(f) {
+  const fail = failer(f), id = f.who.value, kind = f.adv_kind.value, amount = C.parseAmount(f.amount.value), left = id ? advanceLeft(id) : 0;
+  if (!id) return fail('Choose a labourer.', f.who);
+  if (!amount) return fail('Enter an amount above zero, with up to two decimals.', f.amount);
+  if (kind === 'returned' && C.paise(amount) > left) return fail(left ? `${nameOf(id)} only owes ${money(left)}.` : `${nameOf(id)} has no advance to return.`, f.amount);
+  if (!f.on_date.value) return fail('Choose a date.', f.on_date);
+  saving = true;
+  await busy($('.dfoot .primary', f), async () => {
+    try { S.advances.push(await store.addAdvance({ labourer_id: id, kind, amount, on_date: f.on_date.value, note: f.note.value.trim() })); dlg.close(); render(); toast(kind === 'given' ? 'Advance saved' : 'Return saved'); }
+    catch (x) { fail(explain(x)); }
+  });
+  saving = false;
+}
 // What each labourer earned, was paid and is still owed in the period. Everyone on the list has a row.
 function labourTable(r) {
   const idle = labourers().filter((l) => !r.people.some((p) => p.key === l.id)).map((l) => ({ key: l.id, party: l.name, sum: 0, unpaid: 0, days: 0, bills: [] }));
@@ -327,6 +366,7 @@ function labourView() {
   <section><h2>Labourers and fixed salary</h2><p class="hint">The fixed salary is added each time someone is ticked on a bill. Changing it does not change bills you already saved.</p>
   <ul class="cats people">${labourers().map((l) => `<li><form data-form="labourer" data-id="${esc(l.id)}"><input name="name" maxlength="80" aria-label="Labourer name" value="${esc(l.name)}"><input name="salary" inputmode="decimal" aria-label="Fixed salary of ${esc(l.name)} in rupees" value="${esc(String(l.salary).replace(/\.00$/, ''))}"><button class="quiet save">Save</button></form><button class="quiet" data-act="drop-labourer" data-id="${esc(l.id)}" aria-label="Remove ${esc(l.name)}">Remove</button></li>`).join('')}</ul>
   <form data-form="labourer" class="newcat newlab"><input name="name" maxlength="80" autocomplete="off" aria-label="New labourer name" placeholder="Labourer name"><input name="salary" inputmode="decimal" autocomplete="off" aria-label="Fixed salary in rupees" placeholder="Fixed salary"><button class="primary">Add</button></form></section>
+  ${advancesPart()}
   <div class="head"><h2>Labour paid</h2>${periodBar()}</div>${labourTable(r)}${r.days.length ? `
   <section class="sheet"><h2 class="gap">Day by day</h2>${r.days.map((d) => `<section class="day"><div class="row"><h2>${dayName(d.day)}</h2><b class="num">${money(d.total)}</b></div><ul class="list">${d.people.map((p) => line(p, p.bills.length ? `Bill ${p.bills.map((id) => `<a href="#bills/${esc(id)}">${esc(billNo(id))}</a>`).join(', ')}` : 'No bill')).join('')}</ul></section>`).join('')}</section>`
     : `<section><p class="hint">No labour in ${esc(periodLabel())}. Tick labourers on a bill and they will appear here, day by day.</p></section>`}`;
@@ -518,6 +558,13 @@ const acts = {
   'add-line': (b) => { b.parentElement.insertAdjacentHTML('beforebegin', lineRow(b.dataset.kind)); $('select', b.parentElement.previousElementSibling).focus(); },
   'drop-line': (b) => { const box = b.closest('.lines'); b.closest('.line').remove(); billSum(); $('[data-act=add-line]', box).focus(); },
   'add-labour': openLabour,
+  'add-advance': openAdvance,
+  'drop-advance': async (b) => {
+    const a = S.advances.find((x) => x.id === b.dataset.id);
+    if (a.kind === 'given' && C.paise(a.amount) > advanceLeft(a.labourer_id)) return toast('Some of this is already returned. Remove the return first.');
+    if (!armed(b, 'Remove?')) return;
+    await busy(b, () => store.deleteAdvance(a.id)); S.advances = S.advances.filter((x) => x.id !== a.id); S.advOpen = true; render(); toast('Record removed');
+  },
   'add-payment': (b) => openPayment(b.dataset.kind),
   'drop-payment': async (b) => {
     if (!armed(b, 'Remove?')) return;
@@ -526,10 +573,11 @@ const acts = {
     render(); toast('Payment removed');
   },
   'drop-labourer': async (b) => {
-    if (!armed(b, 'Remove?')) return;
+    const owes = advanceLeft(b.dataset.id);
+    if (!armed(b, owes ? `Owes ${money(owes)}. Remove?` : 'Remove?')) return;
     const { id, deleted } = await busy(b, () => store.removeLabourer(b.dataset.id));
     S.labourers = deleted ? S.labourers.filter((l) => l.id !== id) : S.labourers.map((l) => (l.id === id ? { ...l, active: false } : l));
-    render(); toast(deleted ? 'Labourer removed' : 'Labourer removed. Past payments are kept.');
+    render(); toast(deleted ? 'Labourer removed' : 'Labourer removed. Past records are kept.');
   },
   'edit-bill': () => openBill(billOf(S.bill)),
   'bill-entry': (b) => { const x = billOf(S.bill); if (x) openEntry(null, { bill_id: x.id, kind: b.dataset.kind, party: b.dataset.kind === 'income' ? x.customer : '' }); },
@@ -587,6 +635,7 @@ document.addEventListener('change', (ev) => {
   if (t.name === 'kind') syncKind();
   if (t.name === 'lab') { if (t.form.id === 'bill-form') { billSum(); pickLabel(t.form); } else labourSum(); }
   if (t.name === 'day') labourDay();
+  if (t.name === 'adv_kind' || t.name === 'who') syncAdvance();
   if (t.name === 'category_id') syncGst();
   if (t.name === 'cat') {
     delete t.closest('.line').dataset.auto; billSum();
@@ -600,6 +649,7 @@ document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target;
   if (f.id === 'bill-form') { if (!saving) saveBill(f); return; }
+  if (f.id === 'advance-form') { if (!saving) saveAdvance(f); return; }
   if (f.id === 'payment-form') { if (!saving) savePayment(f); return; }
   if (f.id === 'labour-form') { if (!saving) saveLabour(f); return; }
   if (f.dataset.form === 'labourer') { saveLabourer(f); return; }

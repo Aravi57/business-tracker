@@ -66,3 +66,15 @@ create index if not exists bt_payments_entry on bt_payments (entry_id);
 
 -- GST owed to the government on income in a category, as a percentage of the amount. Entries keep the GST worked out when saved.
 alter table bt_categories add column if not exists gst_rate numeric(5,2) not null default 0 check (gst_rate >= 0 and gst_rate < 100 and (kind = 'income' or gst_rate = 0));
+
+-- Money lent to a labourer and money returned. A loan, so it is never an expense or part of the profit.
+create table if not exists bt_advances (
+  id uuid primary key default gen_random_uuid(),
+  labourer_id uuid not null references bt_labourers (id),
+  kind text not null check (kind in ('given','returned')),
+  amount numeric(12,2) not null check (amount > 0),
+  on_date date not null,
+  note text not null default '' check (char_length(note) <= 200),
+  created_at timestamptz not null default now()
+);
+create index if not exists bt_advances_labourer on bt_advances (labourer_id);

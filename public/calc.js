@@ -103,3 +103,11 @@ export function labourReport(entries) {
   const sum = (list) => list.reduce((s, e) => s + paise(e.amount), 0);
   return { total: sum(entries), people: people(entries), days: [...Map.groupBy(entries, (e) => e.occurred_on)].sort(([a], [b]) => b.localeCompare(a)).map(([day, l]) => ({ day, total: sum(l), people: people(l) })) };
 }
+
+// Advances per labourer in paise: lent, returned and still owed, most owed first.
+export function advanceTotals(list) {
+  return [...Map.groupBy(list, (a) => a.labourer_id)].map(([id, l]) => {
+    const sum = (kind) => l.reduce((s, a) => s + (a.kind === kind ? paise(a.amount) : 0), 0), given = sum('given'), returned = sum('returned');
+    return { id, given, returned, left: given - returned };
+  }).sort((a, b) => b.left - a.left);
+}

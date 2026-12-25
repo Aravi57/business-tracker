@@ -110,3 +110,16 @@ test('GST rates on income categories, and adding GST to saved income', async () 
   const now = (await mine('entries')).data; assert.deepEqual(ids.map((id) => now.find((e) => e.id === id).gst), ['1800.00', '60.00', '5.00', '0.00']); // a new rate leaves saved entries alone
   for (const id of ids) await mine('deleteEntry', { id });
 });
+test('advances to labourers: lent, returned, and never more than owed', async () => {
+  const who = (await mine('addLabourer', { name: 'Loan', salary: 500 })).data, adv = (kind, amount, o) => mine('addAdvance', { labourer_id: who.id, kind, amount, on_date: '2026-12-25', note: '', ...o });
+  assert.equal((await adv('returned', 1)).status, 409);
+  const g = (await adv('given', 1000, { note: 'Festival' })).data; assert.deepEqual([g.amount, g.on_date, g.note], ['1000.00', '2026-12-25', 'Festival']);
+  for (const bad of [['given', 0], ['given', -5], ['lost', 5]]) assert.equal((await adv(...bad)).status, 400);
+  assert.equal((await adv('given', 5, { labourer_id: g.id })).status, 400); assert.equal((await adv('given', 5, { on_date: null })).status, 400);
+  assert.equal((await adv('returned', 1000.01)).status, 409); const back = (await adv('returned', 400)).data;
+  assert.equal((await mine('deleteAdvance', { id: g.id })).status, 409); // 400 of it is already returned
+  assert.equal((await mine('removeLabourer', { id: who.id })).data.deleted, false); // kept, because of the advance
+  assert.equal((await mine('deleteAdvance', { id: back.id })).status, 200); assert.equal((await mine('deleteAdvance', { id: g.id })).status, 200);
+  assert.equal((await mine('advances')).data.length, 0); assert.equal((await mine('entries')).data.length, 0); // never an expense
+  assert.equal((await mine('removeLabourer', { id: who.id })).data.deleted, true);
+});

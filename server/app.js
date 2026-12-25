@@ -6,6 +6,9 @@ const ENTRY = 'id, kind, amount::text, gst::text, occurred_on::text, category_id
 const FIELDS = ['kind', 'amount', 'gst', 'occurred_on', 'category_id', 'bill_id', 'labourer_id', 'party', 'note', 'method', 'paid'];
 const BILL = 'id, bill_no, bill_date::text, customer, note, created_at';
 const CATEGORY = 'id, kind, name, gst_rate::text';
+const ADVANCE = 'id, labourer_id, kind, amount::text, on_date::text, note, created_at';
+const USED = 'exists (select 1 from bt_entries e where e.labourer_id = l.id) or exists (select 1 from bt_advances a where a.labourer_id = l.id)';
+const LEFT = `(select coalesce(sum(case kind when 'given' then amount else -amount end), 0) from bt_advances where labourer_id = `;
 const PAYMENT = 'id, batch, entry_id, amount::text, paid_on::text, created_at';
 const LABOURER = 'id, name, salary::text, active';
 const ROW = 'kind text, amount numeric, gst numeric, occurred_on date, category_id uuid, labourer_id uuid, party text, note text, method text, paid boolean';
@@ -40,6 +43,19 @@ export function createApp({ query, origins }) {
       ) select (select row_to_json(b) from b) as bill, (select coalesce(json_agg(e), '[]') from e) as entries, (select coalesce(json_agg(p), '[]') from p) as payments`,
       [bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note, JSON.stringify(list)]));
     },
+    advances: () => rows(`select ${ADVANCE} from bt_advances order by on_date desc, created_at desc, id`),
+    // Nobody can return more than they still owe, and an advance that was already returned cannot be removed.
+    addAdvance: async ({ labourer_id, kind, amount, on_date, note }) => {
+      const [r] = await rows(`insert into bt_advances (labourer_id, kind, amount, on_date, note) select $1::uuid, $2::text, $3::numeric, $4::date, $5::text
+        where $2::text <> 'returned' or ${LEFT} $1::uuid) >= $3::numeric returning ${ADVANCE}`, [labourer_id, kind, amount, on_date, note ?? '']);
+      if (!r) throw new Fail(409, 'too_much', 'More than the balance');
+      return r;
+    },
+    deleteAdvance: async ({ id }) => {
+      const [r] = await rows(`delete from bt_advances a where id = $1 and (kind = 'returned' or ${LEFT} a.labourer_id) >= a.amount) returning id`, [id]);
+      if (!r) throw new Fail(409, 'too_much', 'Already returned');
+      return r;
+    },
     payments: () => rows(`select ${PAYMENT} from bt_payments order by paid_on, created_at, id`),
     // Pays off a bill's open entries of one kind, oldest first, or only `entry_id`. Labour has its own paid tick.
     addPayment: async ({ bill_id, kind, entry_id, amount, paid_on }) => {
@@ -66,8 +82,8 @@ export function createApp({ query, origins }) {
     addLabourer: async ({ name, salary }) => one(await rows(`insert into bt_labourers (name, salary) values ($1, $2) returning ${LABOURER}`, [name, salary])),
     updateLabourer: async ({ id, name, salary }) => one(await rows(`update bt_labourers set name = $2, salary = $3 where id = $1 returning ${LABOURER}`, [id, name, salary])),
     // Past payments still need the name, so only someone without any is really deleted.
-    removeLabourer: async ({ id }) => one(await rows(`with gone as (delete from bt_labourers l where id = $1 and not exists (select 1 from bt_entries e where e.labourer_id = l.id) returning id),
-        hidden as (update bt_labourers l set active = false where id = $1 and exists (select 1 from bt_entries e where e.labourer_id = l.id) returning id)
+    removeLabourer: async ({ id }) => one(await rows(`with gone as (delete from bt_labourers l where id = $1 and not (${USED}) returning id),
+        hidden as (update bt_labourers l set active = false where id = $1 and (${USED}) returning id)
       select id, true as deleted from gone union all select id, false from hidden`, [id])),
     // Its entries go with it.
     deleteBill: async ({ id }) => one(await rows('delete from bt_bills where id = $1 returning id', [id])),

@@ -62,3 +62,8 @@ test('GST is a percentage of the income and comes off the profit', () => {
   assert.equal(c.gstOn(1000000, '18.00'), 180000); assert.equal(c.gstOn(33333, 18), 6000); assert.equal(c.gstOn(1, 99), 0); assert.equal(c.gstOn(50, 1), 1); assert.equal(c.gstOn(0, 18), 0); assert.equal(c.gstOn(1000, undefined), 0);
   assert.equal(c.totals([e({ amount: 10000, gst: '1800.00' }), e({ kind: 'expense', amount: 4000, gst: 500 }), e({ kind: 'expense', amount: 800, labourer_id: 'x' })]).profit, 340000);
 });
+test('advances add up to what each labourer still owes', () => {
+  const a = (labourer_id, kind, amount) => ({ labourer_id, kind, amount });
+  assert.deepEqual(c.advanceTotals([a('1', 'given', '500.00'), a('2', 'given', 2000), a('1', 'returned', 200.5), a('1', 'given', 100)]), [{ id: '2', given: 200000, returned: 0, left: 200000 }, { id: '1', given: 60000, returned: 20050, left: 39950 }]);
+  assert.deepEqual(c.advanceTotals([]), []);
+});
