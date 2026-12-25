@@ -92,3 +92,5 @@ dialog .dfoot{position:sticky;bottom:0;background:var(--bg);padding:.6rem 0}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media(max-width:800px){.people form,.people form:focus-within{grid-template-columns:minmax(0,1fr) 5rem}.people .save{grid-column:1/-1}.people input{padding-inline:.5rem}}
+.paybox{display:grid;grid-template-columns:minmax(0,1fr) 8.5rem;gap:.5rem;align-items:center}.paybox small{display:block;color:var(--soft);font-size:.8125rem;font-weight:400}
+.btns{display:flex;flex-wrap:wrap;gap:.5rem}h3{font-size:.9375rem;margin:1.25rem 0 .25rem}.pays .plain{display:flex;align-items:center;gap:.75rem}.pays .plain span{flex:1;min-width:0}.pays b{font-variant-numeric:tabular-nums}

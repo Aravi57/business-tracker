@@ -52,3 +52,14 @@ create unique index if not exists bt_labourers_name on bt_labourers (lower(name)
 -- A labour payment is an expense entry that names its labourer. It keeps the amount paid at the time.
 alter table bt_entries add column if not exists labourer_id uuid references bt_labourers (id) check (labourer_id is null or kind = 'expense');
 create index if not exists bt_entries_labourer on bt_entries (labourer_id);
+
+-- Money received or paid towards an entry, by date. One payment can cover several entries: they share a batch.
+create table if not exists bt_payments (
+  id uuid primary key default gen_random_uuid(),
+  batch uuid not null,
+  entry_id uuid not null references bt_entries (id) on delete cascade,
+  amount numeric(14,2) not null check (amount > 0),
+  paid_on date not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists bt_payments_entry on bt_payments (entry_id);

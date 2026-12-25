@@ -74,3 +74,25 @@ test('labourers, their payments, and removing them', async () => {
   assert.equal((await mine('addLabourer', { name: 'Mani K', salary: 900 })).status, 200); // the name is free again
   await mine('deleteBill', { id: bill.id }); assert.equal((await mine('entries')).data.length, 0);
 });
+test('part payments: at the start, later, too much, and removed', async () => {
+  const x = (kind, amount, o) => ({ ...base, kind, amount, gst: 0, ...o }), head = { bill_no: 'P1', bill_date: '2026-12-25', customer: 'Ravi', note: '' };
+  assert.equal((await mine('addBill', { bill: head, entries: [x('income', 10, { pay: 11 })] })).status, 400);
+  const lab = (await mine('addLabourer', { name: 'Part', salary: 100 })).data;
+  const { bill, entries, payments } = (await mine('addBill', { bill: head, entries: [x('income', 6000, { pay: 6000 }), x('income', 4000.5, { pay: 0 }), x('expense', 500, { pay: 200 }), x('expense', 100, { labourer_id: lab.id, paid: false })] })).data;
+  assert.deepEqual(payments.map((p) => [p.amount, p.paid_on]).sort(), [['200.00', '2026-12-25'], ['6000.00', '2026-12-25']]);
+  assert.deepEqual(entries.map((e) => [e.amount, e.paid]).sort(), [['100.00', false], ['4000.50', false], ['500.00', false], ['6000.00', true]]);
+  const pay = (kind, amount, o) => mine('addPayment', { bill_id: bill.id, kind, amount, paid_on: '2026-12-28', ...o });
+  assert.deepEqual([(await pay('income', 4000.51)).error.code, (await pay('expense', 301)).error.code], ['too_much', 'too_much']); // labour is not part of it
+  for (const bad of [0, -5, 'x']) assert.ok((await pay('income', bad)).status >= 400);
+  assert.equal((await mine('payments')).data.length, 2);
+  assert.deepEqual((await pay('income', 1000)).data.settled, []);
+  const last = (await pay('income', 3000.5)).data; assert.equal(last.settled.length, 1);
+  assert.equal((await pay('expense', 300, { entry_id: entries.find((e) => e.amount === '500.00').id })).data.settled.length, 1);
+  assert.equal((await pay('income', 1)).status, 409);
+  await mine('removePayment', { batch: last.payments[0].batch, bill_id: bill.id });
+  assert.equal((await mine('entries')).data.find((e) => e.amount === '4000.50').paid, false);
+  assert.equal((await pay('income', 3000.5)).status, 200);
+  await mine('addEntry', { data: x('income', 50, { bill_id: bill.id, paid: false }) }); await mine('addEntry', { data: x('income', 70, { bill_id: bill.id, paid: false }) });
+  const both = (await pay('income', 100)).data; assert.equal(both.payments.length, 2); assert.equal(new Set(both.payments.map((p) => p.batch)).size, 1); assert.equal(both.settled.length, 1);
+  await mine('deleteBill', { id: bill.id }); assert.equal((await mine('payments')).data.length, 0); await mine('removeLabourer', { id: lab.id });
+});

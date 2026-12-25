@@ -29,7 +29,7 @@ test('amount parsing', () => {
 test('chart top is at or above the largest value', () => { for (const v of [1, 99, 100, 101, 850, 123456]) assert.ok(c.niceMax(v) >= v); });
 test('CSV quotes text and blocks formulas', () => {
   const s = c.toCsv([e({ party: '=1+1', note: 'a "b", c' })], () => 'Sales', () => '101');
-  assert.match(s, /,101,Income,'=1\+1,Sales,100,0,UPI,Yes,"a ""b"", c"$/);
+  assert.match(s, /,101,Income,'=1\+1,Sales,100,0,UPI,Yes,"a ""b"", c",0$/);
 });
 const b = (bill_no, o) => ({ id: bill_no, bill_no, customer: '', bill_date: '2026-12-25', created_at: '2026-12-25T10:00:00Z', ...o });
 test('each bill gets its own income, expense and profit', () => {
@@ -51,4 +51,10 @@ test('labour report adds up per person and per day', () => {
   assert.equal(r.total, 320050); assert.deepEqual(r.days.map((d) => [d.day, d.total]), [['2026-12-25', 230050], ['2026-12-24', 90000]]);
   assert.deepEqual(r.people.map((p) => [p.key, p.sum, p.unpaid, p.days]), [['1', 240000, 80000, 2], ['2', 70050, 0, 1], ['name:', 10000, 0, 1]]);
   assert.deepEqual(r.days[0].people[0].bills, ['b1', 'b2']); assert.equal(c.labourReport([]).total, 0);
+});
+test('part payments leave a balance and never change profit', () => {
+  const t = c.totals([e({ amount: 10000, paid: false, settled: 600000 }), e({ kind: 'expense', amount: 0.3, paid: false, settled: 10 })]);
+  assert.deepEqual([t.income, t.toCollect, t.toPay, t.profit], [1000000, 400000, 20, 999970]);
+  assert.equal(c.due(e({ paid: true, settled: 5 })), 0); assert.equal(c.due(e({ paid: false, settled: 99999 })), 0);
+  assert.deepEqual(c.spread([500, 300, 200], 600), [500, 100, 0]); assert.deepEqual(c.spread([500], 0), [0]);
 });

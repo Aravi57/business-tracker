@@ -1,9 +1,11 @@
 // The whole server: one endpoint. There is no sign-in, so anyone who can open the page can read and
 // change entries. `query(sql, params)` is any Postgres client.
+import { randomUUID } from 'node:crypto';
 const MAX_BODY = 100_000;
 const ENTRY = 'id, kind, amount::text, gst::text, occurred_on::text, category_id, bill_id, labourer_id, party, note, method, paid, created_at';
 const FIELDS = ['kind', 'amount', 'gst', 'occurred_on', 'category_id', 'bill_id', 'labourer_id', 'party', 'note', 'method', 'paid'];
 const BILL = 'id, bill_no, bill_date::text, customer, note, created_at';
+const PAYMENT = 'id, batch, entry_id, amount::text, paid_on::text, created_at';
 const LABOURER = 'id, name, salary::text, active';
 const ROW = 'kind text, amount numeric, gst numeric, occurred_on date, category_id uuid, labourer_id uuid, party text, note text, method text, paid boolean';
 const COLS = 'kind, amount, gst, occurred_on, category_id, labourer_id, party, note, method, paid';
@@ -19,14 +21,44 @@ export function createApp({ query, origins }) {
     categories: () => rows('select id, kind, name from bt_categories order by name'),
     bills: () => rows(`select ${BILL} from bt_bills order by bill_date desc, created_at desc, id`),
     // One statement, so a bill is never saved with only some of its entries.
-    addBill: async ({ bill, entries }) => one(await rows(`with b as (
+    // `pay` on an entry is the part already received or paid.
+    addBill: async ({ bill, entries }) => {
+      const batch = { income: randomUUID(), expense: randomUUID() };
+      const list = (entries ?? []).map((e) => ({ ...e, id: randomUUID(), batch: batch[e.kind], ...(e.pay != null && { paid: Number(e.pay) >= Number(e.amount) }) }));
+      if (list.some((e) => Number(e.pay ?? 0) > Number(e.amount))) throw new Fail(400, 'invalid', 'Paid more than the amount');
+      return one(await rows(`with b as (
         insert into bt_bills (bill_no, bill_date, customer, note) values ($1, $2, $3, $4) returning ${BILL}
       ), e as (
-        insert into bt_entries (bill_id, ${COLS})
-        select b.id, x.* from b, jsonb_to_recordset($5::jsonb) as x(${ROW})
+        insert into bt_entries (bill_id, id, ${COLS})
+        select b.id, x.* from b, jsonb_to_recordset($5::jsonb) as x(id uuid, ${ROW})
         returning ${ENTRY}
-      ) select (select row_to_json(b) from b) as bill, (select coalesce(json_agg(e), '[]') from e) as entries`,
-      [bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note, JSON.stringify(entries ?? [])])),
+      ), p as (
+        insert into bt_payments (batch, entry_id, amount, paid_on)
+        select x.batch, x.id, x.pay, $2::date from jsonb_to_recordset($5::jsonb) as x(id uuid, batch uuid, pay numeric) where x.pay > 0
+        returning ${PAYMENT}
+      ) select (select row_to_json(b) from b) as bill, (select coalesce(json_agg(e), '[]') from e) as entries, (select coalesce(json_agg(p), '[]') from p) as payments`,
+      [bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note, JSON.stringify(list)]));
+    },
+    payments: () => rows(`select ${PAYMENT} from bt_payments order by paid_on, created_at, id`),
+    // Pays off a bill's open entries of one kind, oldest first, or only `entry_id`. Labour has its own paid tick.
+    addPayment: async ({ bill_id, kind, entry_id, amount, paid_on }) => {
+      const [r] = await rows(`with due as (
+          select e.id, e.occurred_on, e.created_at, e.amount - coalesce((select sum(p.amount) from bt_payments p where p.entry_id = e.id), 0) as rest
+          from bt_entries e left join bt_categories c on c.id = e.category_id
+          where e.bill_id = $1 and e.kind = $2 and not e.paid and ($3::uuid is null or e.id = $3) and e.labourer_id is null and not (e.kind = 'expense' and lower(coalesce(c.name, '')) = 'labour')
+        ), run as (select id, rest, sum(rest) over (order by occurred_on, created_at, id) - rest as before, sum(rest) over () as total from due where rest > 0
+        ), part as (select id, rest, least(rest, $4::numeric - before) as amt from run where before < $4::numeric and total >= $4::numeric
+        ), p as (insert into bt_payments (batch, entry_id, amount, paid_on) select $6::uuid, id, amt, $5::date from part returning ${PAYMENT}
+        ), done as (update bt_entries e set paid = true from part where e.id = part.id and part.amt = part.rest returning e.id)
+        select (select coalesce(json_agg(p), '[]') from p) as payments, (select coalesce(json_agg(id), '[]') from done) as settled`, [bill_id, kind, entry_id ?? null, amount, paid_on, randomUUID()]);
+      if (!r.payments.length) throw new Fail(409, 'too_much', 'More than the balance');
+      return r;
+    },
+    removePayment: async ({ batch, bill_id }) => {
+      const gone = await rows(`with g as (delete from bt_payments p using bt_entries e where p.batch = $1 and e.id = p.entry_id and e.bill_id = $2 returning p.id, p.entry_id),
+          u as (update bt_entries set paid = false where id in (select entry_id from g)) select id, entry_id from g`, [batch, bill_id]);
+      one(gone); return gone;
+    },
     updateBill: async ({ id, bill }) => one(await rows(`update bt_bills set bill_no = $2, bill_date = $3, customer = $4, note = $5 where id = $1 returning ${BILL}`, [id, bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note])),
     addToBill: ({ id, entries }) => rows(`insert into bt_entries (bill_id, ${COLS}) select $1::uuid, x.* from jsonb_to_recordset($2::jsonb) as x(${ROW}) returning ${ENTRY}`, [id, JSON.stringify(entries ?? [])]),
     labourers: () => rows(`select ${LABOURER} from bt_labourers order by lower(name), id`),

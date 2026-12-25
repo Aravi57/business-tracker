@@ -20,13 +20,19 @@ export const inPeriod = (e, p) => {
   return p.mode === 'month' ? ym === p.month : fyOf(ym) === fyOf(p.month);
 };
 
+// What is still owed on an entry. `settled` is the sum of its payments, in paise.
+export const due = (e) => (e.paid ? 0 : Math.max(0, paise(e.amount) - (e.settled || 0)));
+
+// Spreads one payment over amounts, first to last.
+export const spread = (amounts, pay) => amounts.map((a) => { const x = Math.min(a, pay); pay -= x; return x; });
+
 export function totals(entries) {
   const t = { income: 0, expense: 0, gstIn: 0, gstOut: 0, toCollect: 0, toPay: 0 };
   for (const e of entries) {
     const a = paise(e.amount), g = paise(e.gst || 0);
     t[e.kind] += a;
-    if (e.kind === 'income') { t.gstIn += g; if (!e.paid) t.toCollect += a; }
-    else { t.gstOut += g; if (!e.paid) t.toPay += a; }
+    if (e.kind === 'income') { t.gstIn += g; t.toCollect += due(e); }
+    else { t.gstOut += g; t.toPay += due(e); }
   }
   t.profit = t.income - t.expense;
   return t;
@@ -62,8 +68,8 @@ const cell = (v) => {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export function toCsv(entries, catName, billNo) {
-  const rows = [['Date', 'Bill number', 'Type', 'Customer or supplier', 'Category', 'Amount', 'GST included', 'Method', 'Settled', 'Note']];
-  for (const e of entries) rows.push([e.occurred_on, billNo(e.bill_id), e.kind === 'income' ? 'Income' : 'Expense', e.party, catName(e.category_id), Number(e.amount), Number(e.gst || 0), e.method, e.paid ? 'Yes' : 'No', e.note]);
+  const rows = [['Date', 'Bill number', 'Type', 'Customer or supplier', 'Category', 'Amount', 'GST included', 'Method', 'Settled', 'Note', 'Balance due']];
+  for (const e of entries) rows.push([e.occurred_on, billNo(e.bill_id), e.kind === 'income' ? 'Income' : 'Expense', e.party, catName(e.category_id), Number(e.amount), Number(e.gst || 0), e.method, e.paid ? 'Yes' : 'No', e.note, due(e) / 100]);
   return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n');
 }
 

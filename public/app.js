@@ -32,7 +32,7 @@ const dayName = (iso) => at(iso).toLocaleDateString('en-IN', { weekday: 'short',
 // ---------- state ----------
 const today = () => C.isoDay(new Date());
 const route = () => { const [t, id = ''] = location.hash.slice(1).split('/'); return TABS.some(([x]) => x === t) ? { tab: t, bill: t === 'bills' ? id : '' } : { tab: 'overview', bill: '' }; };
-const fresh = () => ({ ...route(), entries: null, cats: [], bills: [], labourers: [], billQ: '', error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
+const fresh = () => ({ ...route(), entries: null, cats: [], bills: [], labourers: [], payments: [], billQ: '', error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
 const S = fresh();
 const catName = (id) => S.cats.find((c) => c.id === id)?.name ?? 'No category';
 const billOf = (id) => S.bills.find((b) => b.id === id);
@@ -41,12 +41,19 @@ const isLabour = (e) => e.kind === 'expense' && (!!e.labourer_id || catName(e.ca
 const labourers = () => S.labourers.filter((l) => l.active).sort((a, b) => a.name.localeCompare(b.name));
 const catsOf = (kind) => S.cats.filter((c) => c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
 const sortEntries = () => S.entries.sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || String(b.created_at).localeCompare(String(a.created_at)));
+// Works out how much of each entry has been paid, and forgets payments whose entry is gone.
+function linkPayments() {
+  const byId = new Map((S.entries ?? []).map((e) => [e.id, e])); for (const e of byId.values()) e.settled = 0;
+  S.payments = S.payments.filter((p) => byId.has(p.entry_id)); for (const p of S.payments) byId.get(p.entry_id).settled += C.paise(p.amount);
+}
+const owed = (e) => { const d = C.due(e), word = e.kind === 'income' ? 'to collect' : 'to pay'; return e.paid ? '' : `<small class="tag">${e.settled ? `${money(d)} ${word}` : word.replace('t', 'T')}</small>`; };
 const inView = () => S.entries.filter((e) => C.inPeriod(e, S.period));
 const periodLabel = () => S.period.mode === 'month' ? monthName(S.period.month) : `April ${C.fyOf(S.period.month)} to March ${C.fyOf(S.period.month) + 1}`;
 
 function explain(err) {
   const m = String(err?.message || err);
   if (err?.code === 'invalid') return 'Those details could not be saved. Check them and try again.';
+  if (err?.code === 'too_much') return 'That is more than the balance left. Reload the page to see the latest.';
   if (err?.code === 'server') return 'The server had a problem. Wait a moment, then try again.';
   if (/fetch|network/i.test(m)) return 'Could not reach the server. Check your connection and try again.';
   if (err?.code === 'duplicate') return 'You already have a category with that name.';
@@ -67,13 +74,13 @@ async function load() {
   S.error = '';
   render();
   try {
-    let [entries, cats, bills, people] = await Promise.all([store.entries(), store.categories(), store.bills(), store.labourers()]);
+    let [entries, cats, bills, people, payments] = await Promise.all([store.entries(), store.categories(), store.bills(), store.labourers(), store.payments()]);
     if (!cats.length) {
       await store.addCategories(Object.entries(STARTERS).flatMap(([kind, names]) => names.map((name) => ({ kind, name }))));
       cats = await store.categories();
     }
     if (n !== loadNo) return;
-    S.entries = entries; S.cats = cats; S.bills = bills; S.labourers = people; sortEntries();
+    S.entries = entries; S.cats = cats; S.bills = bills; S.labourers = people; S.payments = payments; sortEntries();
   } catch (err) { if (n !== loadNo) return; S.error = explain(err); }
   render();
 }
@@ -112,7 +119,7 @@ function bars(list, kind) {
 
 const rows = (list, settle) => `<ul class="list">${list.map((e) => `<li><button class="entry" data-act="edit" data-id="${esc(e.id)}">
   <span class="what"><b>${esc(e.party || catName(e.category_id))}</b><small>${esc([settle ? dayName(e.occurred_on) : '', S.bill || !e.bill_id ? '' : `Bill ${billNo(e.bill_id)}`, e.party ? catName(e.category_id) : '', e.method, e.note].filter(Boolean).join(' · '))}</small></span>
-  <span class="amt"><b><span class="sr">${e.kind === 'income' ? 'Income' : 'Expense'} </span>${e.kind === 'income' ? '+' : '−'}${money(C.paise(e.amount))}</b>${e.paid ? '' : `<small class="tag">${e.kind === 'income' ? 'To collect' : 'To pay'}</small>`}</span></button>
+  <span class="amt"><b><span class="sr">${e.kind === 'income' ? 'Income' : 'Expense'} </span>${e.kind === 'income' ? '+' : '−'}${money(C.paise(e.amount))}</b>${owed(e)}</span></button>
   ${settle && !e.paid ? `<button class="quiet" data-act="settle" data-id="${esc(e.id)}">${e.kind === 'income' ? 'Mark received' : 'Mark paid'}</button>` : ''}</li>`).join('')}</ul>`;
 
 function entriesView() {
@@ -146,19 +153,51 @@ function billResults() {
   const list = C.findBills(S.bills, S.billQ), by = C.byBill(S.entries);
   if (!list.length) return `<section class="empty"><h2>No bill matches</h2><p>Check the number, or search by customer name.</p></section>`;
   return `<ul class="list">${list.map((b) => { const t = by.get(b.id) ?? NONE; return `<li><a class="entry" href="#bills/${esc(b.id)}"><span class="what"><b>Bill ${esc(b.bill_no)}</b><small>${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</small></span>
-    <span class="amt"><b>${signed(t)}</b><small>${money(t.income)} in, ${money(t.expense)} out</small>${t.toCollect ? '<small class="tag">To collect</small>' : ''}</span></a></li>`; }).join('')}</ul>`;
+    <span class="amt"><b>${signed(t)}</b><small>${money(t.income)} in, ${money(t.expense)} out</small>${t.toCollect ? `<small class="tag">${money(t.toCollect)} to collect</small>` : ''}</span></a></li>`; }).join('')}</ul>`;
 }
 function billView() {
   const b = billOf(S.bill);
   if (!b) return '<section class="empty"><h1>This bill is not here</h1><p>It may have been deleted.</p><a href="#bills">See all bills</a></section>';
   const list = S.entries.filter((e) => e.bill_id === b.id), t = C.totals(list);
   const labour = list.filter(isLabour), paidOut = C.totals(labour).expense;
-  const part = (kind, title, none) => { const mine = kind === 'labour' ? labour : list.filter((e) => e.kind === kind && !isLabour(e)); return `<section><div class="row"><h2>${title}</h2><button class="quiet" data-act="${kind === 'labour' ? 'add-labour' : 'bill-entry'}" data-kind="${kind}">Add ${kind}</button></div>${mine.length ? rows(mine, true) : `<p class="hint">${none}</p>`}</section>`; };
+  const part = (kind, title, none) => {
+    const mine = kind === 'labour' ? labour : list.filter((e) => e.kind === kind && !isLabour(e)), left = mine.reduce((s, e) => s + C.due(e), 0);
+    return `<section><div class="row"><h2>${title}</h2><div class="btns">${left && kind !== 'labour' ? `<button class="primary" data-act="add-payment" data-kind="${kind}">Add payment</button>` : ''}<button class="quiet" data-act="${kind === 'labour' ? 'add-labour' : 'bill-entry'}" data-kind="${kind}">Add ${kind}</button></div></div>${mine.length ? rows(mine, true) : `<p class="hint">${none}</p>`}${kind === 'labour' ? '' : history(mine, kind, left)}</section>`;
+  };
   return `<div class="head"><div><a class="back" href="#bills">All bills</a><h1>Bill ${esc(b.bill_no)}</h1><p class="sub">${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</p>${b.note ? `<p class="sub">${esc(b.note)}</p>` : ''}</div><button class="quiet" data-act="edit-bill">Edit bill</button></div>
   <section class="result" aria-label="Result for this bill"><div><h2>${t.profit < 0 ? 'Loss' : 'Profit'}</h2><p class="big">${money(Math.abs(t.profit))}</p></div>
     <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div></dl>
     ${paidOut ? `<p class="hint">Expenses include ${money(paidOut)} for labour.</p>` : ''}${t.toCollect || t.toPay ? `<p class="hint">Not settled yet: ${[t.toCollect && `${money(t.toCollect)} to collect`, t.toPay && `${money(t.toPay)} to pay`].filter(Boolean).join(', ')}.</p>` : ''}</section>
   ${part('income', 'Income', 'No income yet.')}${part('expense', 'Expenses', 'No expenses yet.')}${part('labour', 'Labour', 'No labour on this bill yet.')}`;
+}
+// The payments behind a bill's income or expenses, by date. Money ticked as settled on an entry has no payment date.
+function history(mine, kind, left) {
+  const ids = new Set(mine.map((e) => e.id)), pays = S.payments.filter((p) => ids.has(p.entry_id)); if (!pays.length) return '';
+  const total = mine.reduce((s, e) => s + C.paise(e.amount), 0), dated = pays.reduce((s, p) => s + C.paise(p.amount), 0), undated = total - left - dated, inc = kind === 'income';
+  return `<h3>${inc ? 'Payments received' : 'Payments made'}</h3><p class="hint">${money(total - left)} of ${money(total)} ${inc ? 'received' : 'paid'}${left ? `, ${money(left)} ${inc ? 'to collect' : 'to pay'}` : ''}.</p>
+  <ul class="list pays">${[...Map.groupBy(pays, (p) => p.batch)].sort(([, a], [, b]) => a[0].paid_on.localeCompare(b[0].paid_on) || String(a[0].created_at).localeCompare(String(b[0].created_at))).map(([batch, l]) => `<li class="plain"><span>${dayName(l[0].paid_on)}</span><b>${money(l.reduce((s, p) => s + C.paise(p.amount), 0))}</b><button class="quiet" data-act="drop-payment" data-batch="${esc(batch)}" aria-label="Remove payment of ${dayName(l[0].paid_on)}">Remove</button></li>`).join('')}${undated > 0 ? `<li class="plain"><span>Marked as ${inc ? 'received' : 'paid'}, no date</span><b>${money(undated)}</b></li>` : ''}</ul>`;
+}
+const billDue = (kind) => S.entries.filter((e) => e.bill_id === S.bill && e.kind === kind && !isLabour(e)).reduce((s, e) => s + C.due(e), 0);
+function openPayment(kind) {
+  const b = billOf(S.bill), left = billDue(kind), inc = kind === 'income';
+  dlg.innerHTML = `<form id="payment-form" novalidate data-kind="${kind}"><div class="dhead"><h2 id="entry-title">${inc ? 'Payment received' : 'Payment made'} for bill ${esc(b.bill_no)}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
+  <div class="fields"><p class="hint full">${money(left)} ${inc ? 'to collect' : 'to pay'}. Change the amount if this is only part of it.</p>
+  <label class="full">Amount in rupees<input class="money" name="amount" inputmode="decimal" autocomplete="off" value="${left / 100}"></label><label class="full">Date<input name="day_paid" type="date" value="${today()}"></label></div>
+  <p class="err" role="alert"></p><div class="dfoot"><button class="primary">Save payment</button></div></form>`;
+  dlg.showModal(); $('[name=amount]', dlg).select();
+}
+async function pay(kind, amount, paid_on) {
+  const got = await store.addPayment({ bill_id: S.bill, kind, amount, paid_on }), full = new Set(got.settled);
+  S.payments.push(...got.payments); for (const e of S.entries) if (full.has(e.id)) e.paid = true;
+}
+async function savePayment(f) {
+  const fail = failer(f), kind = f.dataset.kind, amount = C.parseAmount(f.amount.value), left = billDue(kind);
+  if (!amount) return fail('Enter an amount above zero, with up to two decimals.', f.amount);
+  if (C.paise(amount) > left) return fail(`Only ${money(left)} is left ${kind === 'income' ? 'to collect' : 'to pay'}.`, f.amount);
+  if (!f.day_paid.value) return fail('Choose a date.', f.day_paid);
+  saving = true;
+  await busy($('.dfoot .primary', f), async () => { try { await pay(kind, amount, f.day_paid.value); dlg.close(); render(); toast('Payment saved'); } catch (x) { fail(explain(x)); } });
+  saving = false;
 }
 // One line of a new bill: a category and an amount.
 function lineRow(kind, auto) {
@@ -168,12 +207,13 @@ function lineRow(kind, auto) {
 }
 function openBill(b) {
   const v = b ?? { bill_no: C.nextBillNo(S.bills), bill_date: today(), customer: '', note: '' }, n = b ? S.entries.filter((e) => e.bill_id === b.id).length : 0;
-  const part = (kind, title, auto, check, name) => `<fieldset class="lines full" data-kind="${kind}"><legend>${title}<b></b></legend>${lineRow(kind, auto)}
-    <div class="row"><button type="button" class="quiet" data-act="add-line" data-kind="${kind}">Add ${kind} line</button><label class="check"><input type="checkbox" name="${name}" checked>${check}</label></div></fieldset>`;
+  const part = (kind, title, auto, paid) => `<fieldset class="lines full" data-kind="${kind}"><legend>${title}<b></b></legend>${lineRow(kind, auto)}
+    <div class="row"><button type="button" class="quiet" data-act="add-line" data-kind="${kind}">Add ${kind} line</button></div>
+    <label class="paybox"><span>${paid}<small></small></span><input name="pay-${kind}" data-follow="1" inputmode="decimal" autocomplete="off" placeholder="0"></label></fieldset>`;
   dlg.innerHTML = `<form id="bill-form" novalidate data-id="${esc(b?.id ?? '')}"><div class="dhead"><h2 id="entry-title">${b ? 'Edit bill' : 'New bill'}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
   <div class="fields"><label>Bill number<input name="bill_no" maxlength="30" autocomplete="off" value="${esc(v.bill_no)}"></label><label>Date<input name="bill_date" type="date" value="${esc(v.bill_date)}"></label>
   <label class="full">Customer (optional)<input name="customer" maxlength="120" autocomplete="off" list="customers" value="${esc(v.customer)}"></label><datalist id="customers">${[...new Set(S.bills.map((x) => x.customer).filter(Boolean))].slice(0, 200).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
-  ${b ? '' : `${part('income', 'Income', 'Sales', 'Money received', 'received')}${part('expense', 'Expenses', '', 'Expenses paid', 'settled')}
+  ${b ? '' : `${part('income', 'Income', 'Sales', 'Amount received')}${part('expense', 'Expenses', '', 'Amount paid')}
   <fieldset class="lines full" data-kind="labour"><legend>Labour<b></b></legend>${labourPick()}${labourers().length ? '<label class="check"><input type="checkbox" name="labourpaid" checked>Labour paid</label>' : ''}</fieldset>
   <p class="live full" aria-live="polite"></p>`}
   <label class="full">Note (optional)<input name="note" maxlength="1000" autocomplete="off" value="${esc(v.note)}"></label></div>
@@ -187,6 +227,12 @@ function billSum() {
   const income = sum('income'), expense = sum('expense'), labour = pickedLabour(f).reduce((t, l) => t + C.paise(l.salary), 0);
   $('.lines[data-kind=labour] legend b', f).textContent = money(labour);
   $('.lines[data-kind=income] legend b', f).textContent = money(income); $('.lines[data-kind=expense] legend b', f).textContent = money(expense);
+  // Paid in full unless a smaller amount is typed.
+  for (const [kind, total] of [['income', income], ['expense', expense]]) {
+    const el = f.elements[`pay-${kind}`]; if (el.dataset.follow) el.value = total ? total / 100 : '';
+    const left = total - C.paise(C.parseAmount(el.value) ?? 0);
+    $('small', el.parentElement).textContent = !total ? '' : left > 0 ? `${money(left)} ${kind === 'income' ? 'to collect' : 'to pay'}` : left ? 'More than the total' : 'Paid in full';
+  }
   $('.live', f).textContent = signed({ profit: income - expense - labour });
 }
 // The drop-down of labourers with checkboxes. `done` holds those already on the bill that day.
@@ -285,6 +331,12 @@ async function saveBill(f) {
     if (named && value.toLowerCase() === 'labour') return fail('Use the Labour part below for labour.', cat);
     lines.push({ kind: row.dataset.kind, amount, id: named ? '' : value, name: named ? value : '' });
   }
+  if (!id) for (const kind of ['income', 'expense']) {
+    const el = f.elements[`pay-${kind}`], mine = lines.filter((l) => l.kind === kind), total = mine.reduce((s, l) => s + C.paise(l.amount), 0), got = el.value.trim() ? C.parseAmount(el.value) : 0;
+    if (got === null) return fail('Enter a plain amount, with up to two decimals.', el);
+    if (C.paise(got) > total) return fail(`This is more than the ${kind === 'income' ? 'income' : 'expenses'} on the bill (${money(total)}).`, el);
+    C.spread(mine.map((l) => C.paise(l.amount)), C.paise(got)).forEach((p, i) => { mine[i].pay = p / 100; });
+  }
   if (!id) for (const l of pickedLabour(f)) lines.push({ kind: 'expense', amount: Number(l.salary), id: '', name: 'Labour', who: l });
   saving = true;
   await busy($('.dfoot .primary', f), async () => {
@@ -294,8 +346,8 @@ async function saveBill(f) {
       const cat = (l) => S.cats.find((c) => (l.id ? c.id === l.id : c.kind === l.kind && c.name.toLowerCase() === l.name.toLowerCase()));
       const missing = lines.filter((l) => l.name && !cat(l) && lines.find((x) => x.kind === l.kind && x.name.toLowerCase() === l.name.toLowerCase()) === l);
       if (missing.length) { await store.addCategories(missing.map((l) => ({ kind: l.kind, name: l.name }))); S.cats = await store.categories(); }
-      const saved = await store.addBill(bill, lines.map((l) => ({ kind: l.kind, amount: l.amount, gst: 0, occurred_on: bill.bill_date, category_id: cat(l)?.id ?? null, labourer_id: l.who?.id ?? null, party: l.who?.name ?? (l.kind === 'income' ? bill.customer : ''), note: '', method: 'UPI', paid: l.who ? f.labourpaid.checked : l.kind === 'income' ? f.received.checked : f.settled.checked })));
-      S.bills.push(saved.bill); S.entries.push(...saved.entries); sortEntries(); S.billQ = '';
+      const saved = await store.addBill(bill, lines.map((l) => ({ kind: l.kind, amount: l.amount, gst: 0, occurred_on: bill.bill_date, category_id: cat(l)?.id ?? null, labourer_id: l.who?.id ?? null, party: l.who?.name ?? (l.kind === 'income' ? bill.customer : ''), note: '', method: 'UPI', ...(l.who ? { paid: f.labourpaid.checked } : { pay: l.pay, paid: l.pay >= l.amount }) })));
+      S.bills.push(saved.bill); S.entries.push(...saved.entries); S.payments.push(...saved.payments); sortEntries(); S.billQ = '';
       dlg.close(); location.hash = `bills/${saved.bill.id}`; toast(`Bill ${saved.bill.bill_no} saved`);
     } catch (x) { fail(x?.code === 'duplicate' ? `Bill ${bill.bill_no} already exists. Use another number.` : explain(x)); }
   });
@@ -323,6 +375,7 @@ const categories = () => `<div class="head"><h1>Categories</h1></div><div class=
   <form data-form="newcat" data-kind="${kind}" class="newcat"><input name="name" maxlength="60" aria-label="New ${kind} category" placeholder="New category" required><button class="quiet">Add</button></form></section>`).join('')}</div>`;
 
 function render() {
+  linkPayments();
   const root = $('#root');
   root.className = 'app';
   const view = { overview, bills: billsView, labour: labourView, entries: entriesView, report, categories }[S.tab];
@@ -355,7 +408,7 @@ function openEntry(e, preset) {
   editing = e?.id ?? null;
   const v = e ?? { kind: 'income', amount: '', gst: 0, occurred_on: today(), category_id: null, party: '', note: '', method: 'UPI', paid: true, ...preset };
   dlg.innerHTML = `<form id="entry-form" novalidate><div class="dhead"><h2 id="entry-title">${e ? 'Edit entry' : 'Add entry'}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
-  <div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend>${[['income', 'Income'], ['expense', 'Expense']].map(([k, n]) => `<label><input type="radio" name="kind" value="${k}" ${v.kind === k ? 'checked' : v.labourer_id ? 'disabled' : ''}><span>${n}</span></label>`).join('')}</fieldset>
+  <div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend>${[['income', 'Income'], ['expense', 'Expense']].map(([k, n]) => `<label><input type="radio" name="kind" value="${k}" ${v.kind === k ? 'checked' : v.labourer_id || v.settled ? 'disabled' : ''}><span>${n}</span></label>`).join('')}</fieldset>
   <label class="full">Amount in rupees<input class="money" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(v.amount)}"></label>
   <label>Date<input name="occurred_on" type="date" required value="${esc(v.occurred_on)}"></label>
   <label>Category<select name="category_id"></select></label>
@@ -364,7 +417,7 @@ function openEntry(e, preset) {
   <label>Payment method<select name="method">${METHODS.map((m) => `<option ${m === v.method ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
   <label>GST included (optional)<input name="gst" inputmode="decimal" autocomplete="off" placeholder="0" value="${Number(v.gst) ? esc(v.gst) : ''}"></label>
   <label class="full">Note (optional)<input name="note" maxlength="1000" autocomplete="off" value="${esc(v.note)}"></label>
-  <label class="check full"><input type="checkbox" name="paid" ${v.paid ? 'checked' : ''}><span id="paid-label"></span></label></div>
+  ${v.settled ? `<p class="hint full">${money(v.settled)} ${v.kind === 'income' ? 'received' : 'paid'} so far. Add or remove payments on the bill's page.</p>` : `<label class="check full"><input type="checkbox" name="paid" ${v.paid ? 'checked' : ''}><span id="paid-label"></span></label>`}</div>
   <p class="err" role="alert"></p><div class="dfoot">${e ? '<button type="button" class="quiet danger" data-act="delete">Delete</button>' : ''}<button class="primary">${e ? 'Save changes' : 'Add entry'}</button></div></form>`;
   syncKind(v.category_id);
   dlg.showModal();
@@ -374,7 +427,7 @@ function syncKind(selected) {
   const f = $('#entry-form'), inc = f.kind.value === 'income';
   f.category_id.innerHTML = '<option value="">No category</option>' + catsOf(f.kind.value).map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   $('#party-label').textContent = inc ? 'Customer (optional)' : 'Supplier (optional)';
-  $('#paid-label').textContent = inc ? 'Money received' : 'Bill paid';
+  if ($('#paid-label')) $('#paid-label').textContent = inc ? 'Money received in full' : 'Paid in full';
   $('#parties').innerHTML = [...new Set(S.entries.filter((e) => e.kind === f.kind.value && e.party).map((e) => e.party))].slice(0, 200).map((p) => `<option value="${esc(p)}">`).join('');
 }
 // Clears old errors and returns a function that shows a new one.
@@ -387,10 +440,12 @@ async function saveEntry(f) {
   const fail = failer(f), no = f.bill.value.trim().toLowerCase(), bill = no ? S.bills.find((b) => b.bill_no.toLowerCase() === no) : null;
   const amount = C.parseAmount(f.amount.value), gst = f.gst.value.trim() ? C.parseAmount(f.gst.value) : 0;
   if (!amount) return fail('Enter an amount above zero, with up to two decimals.', f.amount);
+  const had = S.entries.find((e) => e.id === editing)?.settled ?? 0;
+  if (C.paise(amount) < had) return fail(`${money(had)} is already ${f.kind.value === 'income' ? 'received' : 'paid'}. Remove a payment on the bill's page first.`, f.amount);
   if (gst === null || gst >= amount) return fail('GST must be a number smaller than the amount.', f.gst);
   if (!f.occurred_on.value) return fail('Choose a date.', f.occurred_on);
   if (no && !bill) return fail('No bill has that number. Make the bill first, or leave this empty.', f.bill);
-  const data = { bill_id: bill?.id ?? null, kind: f.kind.value, amount, gst, occurred_on: f.occurred_on.value, category_id: f.category_id.value || null, party: f.party.value.trim(), note: f.note.value.trim(), method: f.method.value, paid: f.paid.checked };
+  const data = { bill_id: bill?.id ?? null, kind: f.kind.value, amount, gst, occurred_on: f.occurred_on.value, category_id: f.category_id.value || null, party: f.party.value.trim(), note: f.note.value.trim(), method: f.method.value, paid: f.paid ? f.paid.checked : had >= C.paise(amount) };
   saving = true;
   await busy($('.dfoot .primary', f), async () => {
     try {
@@ -414,6 +469,13 @@ const acts = {
   'add-line': (b) => { b.parentElement.insertAdjacentHTML('beforebegin', lineRow(b.dataset.kind)); $('select', b.parentElement.previousElementSibling).focus(); },
   'drop-line': (b) => { const box = b.closest('.lines'); b.closest('.line').remove(); billSum(); $('[data-act=add-line]', box).focus(); },
   'add-labour': openLabour,
+  'add-payment': (b) => openPayment(b.dataset.kind),
+  'drop-payment': async (b) => {
+    if (!armed(b, 'Remove?')) return;
+    const gone = await busy(b, () => store.removePayment(b.dataset.batch, S.bill)), ids = new Set(gone.map((p) => p.id)), open = new Set(gone.map((p) => p.entry_id));
+    S.payments = S.payments.filter((p) => !ids.has(p.id)); for (const e of S.entries) if (open.has(e.id)) e.paid = false;
+    render(); toast('Payment removed');
+  },
   'drop-labourer': async (b) => {
     if (!armed(b, 'Remove?')) return;
     const { id, deleted } = await busy(b, () => store.removeLabourer(b.dataset.id));
@@ -437,9 +499,13 @@ const acts = {
   pick: (b) => { S.period = { mode: 'month', month: b.dataset.v }; redraw(`.m[data-v="${b.dataset.v}"]`); },
   csv: () => download(`entries-${S.period.mode === 'month' ? S.period.month : C.fyLabel(C.fyOf(S.period.month))}.csv`, C.toCsv(filtered(), catName, billNo)),
   'csv-year': () => { const fy = C.fyOf(S.period.month); download(`entries-${C.fyLabel(fy)}.csv`, C.toCsv(S.entries.filter((e) => C.fyOf(e.occurred_on.slice(0, 7)) === fy), catName, billNo)); },
-  settle: (b) => busy(b, async () => { const saved = await store.updateEntry(b.dataset.id, { paid: true }); S.entries = S.entries.map((e) => (e.id === saved.id ? saved : e)); render(); toast('Marked as settled'); }),
+  settle: (b) => busy(b, async () => {
+    const e = S.entries.find((x) => x.id === b.dataset.id);
+    if (e.bill_id && !isLabour(e) && C.due(e)) { const got = await store.addPayment({ bill_id: e.bill_id, kind: e.kind, entry_id: e.id, amount: C.due(e) / 100, paid_on: today() }); S.payments.push(...got.payments); e.paid = true; render(); toast('Marked as settled'); return; }
+    const saved = await store.updateEntry(b.dataset.id, { paid: true }); S.entries = S.entries.map((e) => (e.id === saved.id ? saved : e)); render(); toast('Marked as settled'); }),
   delete: async (b) => {
-    if (!armed(b, 'Delete for good?')) return;
+    const had = S.entries.find((e) => e.id === editing)?.settled;
+    if (!armed(b, had ? `Delete with ${money(had)} of payments?` : 'Delete for good?')) return;
     saving = true;
     try { await busy(b, () => store.deleteEntry(editing)); S.entries = S.entries.filter((e) => e.id !== editing); dlg.close(); render(); toast('Entry deleted'); }
     catch (x) { $('.err', dlg).textContent = explain(x); } finally { saving = false; }
@@ -457,6 +523,7 @@ document.addEventListener('click', (ev) => { const b = ev.target.closest('[data-
 document.addEventListener('keydown', (ev) => { const g = ev.target.closest?.('g[data-act]'); if (g && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); run(g); } });
 document.addEventListener('input', (ev) => { if (ev.target.id === 'q') { S.filter.q = ev.target.value; $('#results').innerHTML = results(); }
   if (ev.target.id === 'bq') { S.billQ = ev.target.value; $('#bill-results').innerHTML = billResults(); }
+  if (ev.target.name?.startsWith('pay-')) delete ev.target.dataset.follow;
   if (ev.target.form?.id === 'bill-form' && !ev.target.form.dataset.id) billSum(); });
 document.addEventListener('change', (ev) => {
   const t = ev.target;
@@ -475,6 +542,7 @@ document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target;
   if (f.id === 'bill-form') { if (!saving) saveBill(f); return; }
+  if (f.id === 'payment-form') { if (!saving) savePayment(f); return; }
   if (f.id === 'labour-form') { if (!saving) saveLabour(f); return; }
   if (f.dataset.form === 'labourer') { saveLabourer(f); return; }
   if (f.id === 'entry-form') { if (!saving) saveEntry(f); return; }
