@@ -26,6 +26,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Browsers keep files for 10 minutes. A version on every address makes them fetch each release whole.
+      - run: |
+          sed -i -E "s#(href=\"styles\.css|src=\"app\.js)\"#\1?v=$GITHUB_SHA\"#" public/index.html
+          sed -i -E "s#(from '\./[a-z]+\.js)'#\1?v=$GITHUB_SHA'#" public/*.js
+          test "$(grep -c "v=$GITHUB_SHA" public/index.html)" = 2
+          test "$(cat public/*.js | grep -c "v=$GITHUB_SHA")" = 3
       - uses: actions/upload-pages-artifact@v5
         with:
           path: public
