@@ -1,7 +1,7 @@
 // Sample data for `npm run dev:sample`. Never served by the real site.
 const sleep = () => new Promise((r) => setTimeout(r, 120));
 let n = 0; const id = () => `m${++n}`;
-const cats = [['income','Sales'],['income','Services'],['expense','Rent'],['expense','Salaries'],['expense','Purchases'],['expense','Transport'],['expense','Labour'],['expense','Software and phone']].map(([kind,name]) => ({ id: id(), kind, name }));
+const cats = [['income','Sales'],['income','Services'],['expense','Rent'],['expense','Salaries'],['expense','Purchases'],['expense','Transport'],['expense','Labour'],['expense','Software and phone']].map(([kind,name]) => ({ id: id(), kind, name, gst_rate: '0.00' }));
 const c = (name) => cats.find((x) => x.name === name).id;
 let entries = [];
 const add = (occurred_on, kind, amount, cat, party, paid = true, gst = 0, note = '', method = 'UPI') => entries.push({ id: id(), occurred_on, kind, amount, category_id: c(cat), party, paid, gst, note, method, created_at: occurred_on });
@@ -46,7 +46,8 @@ export const store = {
   addEntry: async (e) => { await sleep(); if (window.failSave) throw new Error('Failed to fetch'); const r = { id: id(), created_at: new Date().toISOString(), ...e }; entries.push(r); return structuredClone(r); },
   updateEntry: async (i, e) => { await sleep(); return structuredClone(Object.assign(entries.find((x) => x.id === i), e)); },
   deleteEntry: async (i) => { await sleep(); entries = entries.filter((x) => x.id !== i); return { id: i }; },
-  addCategories: async (l) => { await sleep(); const r = l.filter((x) => !cats.some((y) => y.kind === x.kind && y.name === x.name)).map((x) => ({ id: id(), ...x })); cats.push(...r); return structuredClone(r); },
-  renameCategory: async (i, name) => { await sleep(); return structuredClone(Object.assign(cats.find((x) => x.id === i), { name })); },
+  addCategories: async (l) => { await sleep(); const r = l.filter((x) => !cats.some((y) => y.kind === x.kind && y.name === x.name)).map((x) => ({ id: id(), ...x, gst_rate: Number(x.gst_rate || 0).toFixed(2) })); cats.push(...r); return structuredClone(r); },
+  renameCategory: async (i, name, r) => { await sleep(); return structuredClone(Object.assign(cats.find((x) => x.id === i), { name }, r != null && { gst_rate: Number(r).toFixed(2) })); },
+  applyGst: async (i) => { await sleep(); const r = Number(cats.find((x) => x.id === i).gst_rate); return entries.filter((e) => e.category_id === i && e.kind === 'income' && !Number(e.gst)).map((e) => { e.gst = (Math.round(e.amount * r) / 100).toFixed(2); return { id: e.id, gst: e.gst }; }); },
   deleteCategory: async (i) => { await sleep(); cats.splice(cats.findIndex((x) => x.id === i), 1); return { id: i }; },
 };

@@ -63,3 +63,6 @@ create table if not exists bt_payments (
   created_at timestamptz not null default now()
 );
 create index if not exists bt_payments_entry on bt_payments (entry_id);
+
+-- GST owed to the government on income in a category, as a percentage of the amount. Entries keep the GST worked out when saved.
+alter table bt_categories add column if not exists gst_rate numeric(5,2) not null default 0 check (gst_rate >= 0 and gst_rate < 100 and (kind = 'income' or gst_rate = 0));

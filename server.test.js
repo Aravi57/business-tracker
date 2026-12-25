@@ -96,3 +96,17 @@ test('part payments: at the start, later, too much, and removed', async () => {
   const both = (await pay('income', 100)).data; assert.equal(both.payments.length, 2); assert.equal(new Set(both.payments.map((p) => p.batch)).size, 1); assert.equal(both.settled.length, 1);
   await mine('deleteBill', { id: bill.id }); assert.equal((await mine('payments')).data.length, 0); await mine('removeLabourer', { id: lab.id });
 });
+test('GST rates on income categories, and adding GST to saved income', async () => {
+  const [a, b] = (await mine('addCategories', { list: [{ kind: 'income', name: 'Taxed', gst_rate: 18 }, { kind: 'income', name: 'Plain' }] })).data;
+  assert.deepEqual([a.gst_rate, b.gst_rate], ['18.00', '0.00']);
+  assert.equal((await mine('addCategories', { list: [{ kind: 'expense', name: 'Bad', gst_rate: 5 }] })).status, 400);
+  for (const gst_rate of [-1, 100, 'x']) assert.equal((await mine('renameCategory', { id: b.id, name: 'Plain', gst_rate })).status, 400);
+  assert.equal((await mine('renameCategory', { id: a.id, name: 'Taxed 2' })).data.gst_rate, '18.00'); // a page from before GST keeps the rate
+  const add = async (o) => (await mine('addEntry', { data: { ...base, gst: 0, ...o } })).data.id;
+  const ids = [await add({ category_id: a.id, amount: 10000 }), await add({ category_id: a.id, amount: 333.33 }), await add({ category_id: a.id, amount: 100, gst: 5 }), await add({ category_id: b.id, amount: 100 })];
+  assert.deepEqual((await mine('applyGst', { id: a.id })).data.map((e) => e.gst).sort(), ['1800.00', '60.00']);
+  assert.equal((await mine('applyGst', { id: a.id })).data.length, 0); assert.equal((await mine('applyGst', { id: b.id })).data.length, 0);
+  await mine('renameCategory', { id: a.id, name: 'Taxed 2', gst_rate: 5 });
+  const now = (await mine('entries')).data; assert.deepEqual(ids.map((id) => now.find((e) => e.id === id).gst), ['1800.00', '60.00', '5.00', '0.00']); // a new rate leaves saved entries alone
+  for (const id of ids) await mine('deleteEntry', { id });
+});

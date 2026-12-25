@@ -13,7 +13,7 @@ test('month stepping crosses years', () => {
 });
 test('totals are exact and split out unpaid and GST', () => {
   const t = c.totals([e({ amount: 0.1 }), e({ amount: 0.2, paid: false, gst: 0.03 }), e({ kind: 'expense', amount: '50.50', gst: '7.70', paid: false })]);
-  assert.deepEqual(t, { income: 30, expense: 5050, gstIn: 3, gstOut: 770, toCollect: 20, toPay: 5050, profit: -5020 });
+  assert.deepEqual(t, { income: 30, expense: 5050, gstIn: 3, gstOut: 770, toCollect: 20, toPay: 5050, profit: -5023 });
 });
 test('categories sort largest first and keep uncategorised', () => {
   assert.deepEqual(c.byCategory([e({}), e({ amount: 300, category_id: null })], 'income'), [{ id: '', sum: 30000 }, { id: 'a', sum: 10000 }]);
@@ -57,4 +57,8 @@ test('part payments leave a balance and never change profit', () => {
   assert.deepEqual([t.income, t.toCollect, t.toPay, t.profit], [1000000, 400000, 20, 999970]);
   assert.equal(c.due(e({ paid: true, settled: 5 })), 0); assert.equal(c.due(e({ paid: false, settled: 99999 })), 0);
   assert.deepEqual(c.spread([500, 300, 200], 600), [500, 100, 0]); assert.deepEqual(c.spread([500], 0), [0]);
+});
+test('GST is a percentage of the income and comes off the profit', () => {
+  assert.equal(c.gstOn(1000000, '18.00'), 180000); assert.equal(c.gstOn(33333, 18), 6000); assert.equal(c.gstOn(1, 99), 0); assert.equal(c.gstOn(50, 1), 1); assert.equal(c.gstOn(0, 18), 0); assert.equal(c.gstOn(1000, undefined), 0);
+  assert.equal(c.totals([e({ amount: 10000, gst: '1800.00' }), e({ kind: 'expense', amount: 4000, gst: 500 }), e({ kind: 'expense', amount: 800, labourer_id: 'x' })]).profit, 340000);
 });

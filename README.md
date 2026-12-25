@@ -26,4 +26,5 @@ npm run deploy:server  # publishes the server part to Neon; run after changes in
 - Each order is a bill (`bt_bills`). Its sale and expenses are entries with that `bill_id`; deleting a bill deletes them.
 - Labourers (`bt_labourers`) have a fixed salary per bill. Each one ticked on a bill becomes an expense entry with their `labourer_id`.
 - Part payments are kept by date in `bt_payments`. An entry's balance is its amount less its payments; `paid` means settled in full.
+- Income categories have a GST %. The GST is worked out on the full amount, stored on the entry when saved, and taken off the profit: profit = income - expenses - labour - GST on income.
 - Profit counts every entry by date, settled or not. The financial year runs April to March.

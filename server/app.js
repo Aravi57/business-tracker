@@ -5,6 +5,7 @@ const MAX_BODY = 100_000;
 const ENTRY = 'id, kind, amount::text, gst::text, occurred_on::text, category_id, bill_id, labourer_id, party, note, method, paid, created_at';
 const FIELDS = ['kind', 'amount', 'gst', 'occurred_on', 'category_id', 'bill_id', 'labourer_id', 'party', 'note', 'method', 'paid'];
 const BILL = 'id, bill_no, bill_date::text, customer, note, created_at';
+const CATEGORY = 'id, kind, name, gst_rate::text';
 const PAYMENT = 'id, batch, entry_id, amount::text, paid_on::text, created_at';
 const LABOURER = 'id, name, salary::text, active';
 const ROW = 'kind text, amount numeric, gst numeric, occurred_on date, category_id uuid, labourer_id uuid, party text, note text, method text, paid boolean';
@@ -18,7 +19,7 @@ export function createApp({ query, origins }) {
   const rows = async (sql, params) => (await query(sql, params)).rows;
   const ops = {
     entries: () => rows(`select ${ENTRY} from bt_entries order by occurred_on desc, created_at desc, id`),
-    categories: () => rows('select id, kind, name from bt_categories order by name'),
+    categories: () => rows(`select ${CATEGORY} from bt_categories order by name`),
     bills: () => rows(`select ${BILL} from bt_bills order by bill_date desc, created_at desc, id`),
     // One statement, so a bill is never saved with only some of its entries.
     // `pay` on an entry is the part already received or paid.
@@ -81,9 +82,12 @@ export function createApp({ query, origins }) {
       return one(await rows(`update bt_entries set ${f.map((k, i) => `${k} = $${i + 2}`)} where id = $1 returning ${ENTRY}`, [id, ...f.map((k) => data[k])]));
     },
     deleteEntry: async ({ id }) => one(await rows('delete from bt_entries where id = $1 returning id', [id])),
-    addCategories: ({ list }) => rows(`insert into bt_categories (kind, name) select kind, name from jsonb_to_recordset($1::jsonb) as x(kind text, name text)
-      on conflict (kind, name) do nothing returning id, kind, name`, [JSON.stringify(list ?? [])]),
-    renameCategory: async ({ id, name }) => one(await rows('update bt_categories set name = $2 where id = $1 returning id, kind, name', [id, name])),
+    addCategories: ({ list }) => rows(`insert into bt_categories (kind, name, gst_rate) select kind, name, coalesce(gst_rate, 0) from jsonb_to_recordset($1::jsonb) as x(kind text, name text, gst_rate numeric)
+      on conflict (kind, name) do nothing returning ${CATEGORY}`, [JSON.stringify(list ?? [])]),
+    renameCategory: async ({ id, name, gst_rate }) => one(await rows(`update bt_categories set name = $2, gst_rate = coalesce($3::numeric, gst_rate) where id = $1 returning ${CATEGORY}`, [id, name, gst_rate ?? null])),
+    // Adds GST to saved income that has none. Same sum as gstOn() in public/calc.js.
+    applyGst: ({ id }) => rows(`update bt_entries e set gst = least(round(e.amount * c.gst_rate / 100, 2), e.amount - 0.01) from bt_categories c
+      where c.id = $1 and e.category_id = c.id and e.kind = 'income' and e.gst = 0 and c.gst_rate > 0 returning e.id, e.gst::text`, [id]),
     deleteCategory: async ({ id }) => one(await rows('delete from bt_categories where id = $1 returning id', [id])),
   };
 

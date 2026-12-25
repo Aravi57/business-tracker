@@ -26,6 +26,7 @@ export const store = {
   updateEntry: (id, data) => call('updateEntry', { id, data }),
   deleteEntry: (id) => call('deleteEntry', { id }),
   addCategories: (list) => call('addCategories', { list }),
-  renameCategory: (id, name) => call('renameCategory', { id, name }),
+  renameCategory: (id, name, gst_rate) => call('renameCategory', { id, name, gst_rate }),
+  applyGst: (id) => call('applyGst', { id }),
   deleteCategory: (id) => call('deleteCategory', { id }),
 };

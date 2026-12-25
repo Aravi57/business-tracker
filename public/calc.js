@@ -26,6 +26,9 @@ export const due = (e) => (e.paid ? 0 : Math.max(0, paise(e.amount) - (e.settled
 // Spreads one payment over amounts, first to last.
 export const spread = (amounts, pay) => amounts.map((a) => { const x = Math.min(a, pay); pay -= x; return x; });
 
+// GST in paise on an amount in paise. Always at least a paisa under the amount.
+export const gstOn = (amount, rate) => Math.max(0, Math.min(Math.round((amount * Math.round(Number(rate || 0) * 100)) / 10000), amount - 1));
+
 export function totals(entries) {
   const t = { income: 0, expense: 0, gstIn: 0, gstOut: 0, toCollect: 0, toPay: 0 };
   for (const e of entries) {
@@ -34,7 +37,7 @@ export function totals(entries) {
     if (e.kind === 'income') { t.gstIn += g; t.toCollect += due(e); }
     else { t.gstOut += g; t.toPay += due(e); }
   }
-  t.profit = t.income - t.expense;
+  t.profit = t.income - t.expense - t.gstIn; // GST on income goes to the government
   return t;
 }
 
@@ -68,7 +71,7 @@ const cell = (v) => {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export function toCsv(entries, catName, billNo) {
-  const rows = [['Date', 'Bill number', 'Type', 'Customer or supplier', 'Category', 'Amount', 'GST included', 'Method', 'Settled', 'Note', 'Balance due']];
+  const rows = [['Date', 'Bill number', 'Type', 'Customer or supplier', 'Category', 'Amount', 'GST', 'Method', 'Settled', 'Note', 'Balance due']];
   for (const e of entries) rows.push([e.occurred_on, billNo(e.bill_id), e.kind === 'income' ? 'Income' : 'Expense', e.party, catName(e.category_id), Number(e.amount), Number(e.gst || 0), e.method, e.paid ? 'Yes' : 'No', e.note, due(e) / 100]);
   return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n');
 }

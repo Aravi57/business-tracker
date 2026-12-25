@@ -37,6 +37,7 @@ const S = fresh();
 const catName = (id) => S.cats.find((c) => c.id === id)?.name ?? 'No category';
 const billOf = (id) => S.bills.find((b) => b.id === id);
 const billNo = (id) => billOf(id)?.bill_no ?? '';
+const rateOf = (id) => Number(S.cats.find((c) => c.id === id)?.gst_rate ?? 0);
 const isLabour = (e) => e.kind === 'expense' && (!!e.labourer_id || catName(e.category_id).toLowerCase() === 'labour');
 const labourers = () => S.labourers.filter((l) => l.active).sort((a, b) => a.name.localeCompare(b.name));
 const catsOf = (kind) => S.cats.filter((c) => c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
@@ -97,6 +98,7 @@ const periodBar = (yearOnly) => {
 };
 const skeleton = '<div class="skel" aria-label="Loading your entries"><i></i><i></i><i></i></div>';
 
+const gstCell = (t) => (t.gstIn ? `<div><dt>GST to pay</dt><dd>${money(t.gstIn)}</dd></div>` : '');
 function overview() {
   const list = inView(), t = C.totals(list), fy = C.fyOf(S.period.month), open = S.entries.filter((e) => !e.paid), due = C.totals(open);
   const none = !S.entries.length;
@@ -104,8 +106,8 @@ function overview() {
   ${none ? `<section class="empty"><h2>Make your first bill</h2><p>Enter an order's income and expenses once. This page will then show your profit, what customers owe you and where the money goes.</p><button class="primary" data-act="new-bill">New bill</button></section>` : `
   <section class="result" aria-label="Result for ${esc(periodLabel())}">
     <div><h2>${t.profit < 0 ? 'Loss' : 'Profit'}</h2><p class="big">${money(Math.abs(t.profit))}</p></div>
-    <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div></dl>
-    <p class="hint">Includes entries that are not settled yet.${t.gstIn || t.gstOut ? ` GST in these amounts: ${money(t.gstIn)} on income, ${money(t.gstOut)} on expenses.` : ''}</p>
+    <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div>${gstCell(t)}</dl>
+    <p class="hint">Includes entries that are not settled yet.${t.gstIn ? ' GST on income is taken off the profit.' : ''}</p>
   </section>
   <section><div class="row"><h2>Income and expenses, ${C.fyLabel(fy)}</h2><div class="legend"><span><i class="dot inc"></i>Income</span><span><i class="dot exp"></i>Expenses</span></div></div><div id="chart"></div><p class="hint">Select a month to open it. The full table is in <a href="#report">Report</a>.</p></section>
   <div class="cols"><section><h2>Where money went</h2>${bars(list, 'expense')}</section><section><h2>Where money came from</h2>${bars(list, 'income')}</section></div>
@@ -118,7 +120,7 @@ function bars(list, kind) {
 }
 
 const rows = (list, settle) => `<ul class="list">${list.map((e) => `<li><button class="entry" data-act="edit" data-id="${esc(e.id)}">
-  <span class="what"><b>${esc(e.party || catName(e.category_id))}</b><small>${esc([settle ? dayName(e.occurred_on) : '', S.bill || !e.bill_id ? '' : `Bill ${billNo(e.bill_id)}`, e.party ? catName(e.category_id) : '', e.method, e.note].filter(Boolean).join(' · '))}</small></span>
+  <span class="what"><b>${esc(e.party || catName(e.category_id))}</b><small>${esc([settle ? dayName(e.occurred_on) : '', S.bill || !e.bill_id ? '' : `Bill ${billNo(e.bill_id)}`, e.party ? catName(e.category_id) : '', Number(e.gst) ? `GST ${money(C.paise(e.gst))}` : '', e.method, e.note].filter(Boolean).join(' · '))}</small></span>
   <span class="amt"><b><span class="sr">${e.kind === 'income' ? 'Income' : 'Expense'} </span>${e.kind === 'income' ? '+' : '−'}${money(C.paise(e.amount))}</b>${owed(e)}</span></button>
   ${settle && !e.paid ? `<button class="quiet" data-act="settle" data-id="${esc(e.id)}">${e.kind === 'income' ? 'Mark received' : 'Mark paid'}</button>` : ''}</li>`).join('')}</ul>`;
 
@@ -153,7 +155,7 @@ function billResults() {
   const list = C.findBills(S.bills, S.billQ), by = C.byBill(S.entries);
   if (!list.length) return `<section class="empty"><h2>No bill matches</h2><p>Check the number, or search by customer name.</p></section>`;
   return `<ul class="list">${list.map((b) => { const t = by.get(b.id) ?? NONE; return `<li><a class="entry" href="#bills/${esc(b.id)}"><span class="what"><b>Bill ${esc(b.bill_no)}</b><small>${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</small></span>
-    <span class="amt"><b>${signed(t)}</b><small>${money(t.income)} in, ${money(t.expense)} out</small>${t.toCollect ? `<small class="tag">${money(t.toCollect)} to collect</small>` : ''}</span></a></li>`; }).join('')}</ul>`;
+    <span class="amt"><b>${signed(t)}</b><small>${money(t.income)} in, ${money(t.expense)} out${t.gstIn ? `, ${money(t.gstIn)} GST` : ''}</small>${t.toCollect ? `<small class="tag">${money(t.toCollect)} to collect</small>` : ''}</span></a></li>`; }).join('')}</ul>`;
 }
 function billView() {
   const b = billOf(S.bill);
@@ -166,7 +168,7 @@ function billView() {
   };
   return `<div class="head"><div><a class="back" href="#bills">All bills</a><h1>Bill ${esc(b.bill_no)}</h1><p class="sub">${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</p>${b.note ? `<p class="sub">${esc(b.note)}</p>` : ''}</div><button class="quiet" data-act="edit-bill">Edit bill</button></div>
   <section class="result" aria-label="Result for this bill"><div><h2>${t.profit < 0 ? 'Loss' : 'Profit'}</h2><p class="big">${money(Math.abs(t.profit))}</p></div>
-    <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div></dl>
+    <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div>${gstCell(t)}</dl>
     ${paidOut ? `<p class="hint">Expenses include ${money(paidOut)} for labour.</p>` : ''}${t.toCollect || t.toPay ? `<p class="hint">Not settled yet: ${[t.toCollect && `${money(t.toCollect)} to collect`, t.toPay && `${money(t.toPay)} to pay`].filter(Boolean).join(', ')}.</p>` : ''}</section>
   ${part('income', 'Income', 'No income yet.')}${part('expense', 'Expenses', 'No expenses yet.')}${part('labour', 'Labour', 'No labour on this bill yet.')}`;
 }
@@ -233,7 +235,8 @@ function billSum() {
     const left = total - C.paise(C.parseAmount(el.value) ?? 0);
     $('small', el.parentElement).textContent = !total ? '' : left > 0 ? `${money(left)} ${kind === 'income' ? 'to collect' : 'to pay'}` : left ? 'More than the total' : 'Paid in full';
   }
-  $('.live', f).textContent = signed({ profit: income - expense - labour });
+  const gst = [...f.querySelectorAll('.line[data-kind=income]')].reduce((t, row) => t + C.gstOn(C.paise(C.parseAmount($('[name=amt]', row).value) ?? 0), rateOf($('[name=cat]', row).value)), 0);
+  $('.live', f).textContent = `${gst ? `GST to pay ${money(gst)}. ` : ''}${signed({ profit: income - expense - labour - gst })}`;
 }
 // The drop-down of labourers with checkboxes. `done` holds those already on the bill that day.
 function labourPick(done = new Set()) {
@@ -343,10 +346,13 @@ async function saveBill(f) {
     try {
       if (id) { const saved = await store.updateBill(id, bill); S.bills = S.bills.map((b) => (b.id === id ? saved : b)); dlg.close(); render(); toast('Changes saved'); return; }
       const news = await salaryChanges(f); if (news) return fail(news);
+      // The GST % may have changed on another device since this page loaded.
+      const rates = lines.filter((l) => l.kind === 'income').map((l) => rateOf(l.id)); S.cats = await store.categories();
+      if (lines.filter((l) => l.kind === 'income').some((l, i) => rateOf(l.id) !== rates[i])) { billSum(); return fail('The GST % has changed. Check the GST and profit, then save again.'); }
       const cat = (l) => S.cats.find((c) => (l.id ? c.id === l.id : c.kind === l.kind && c.name.toLowerCase() === l.name.toLowerCase()));
       const missing = lines.filter((l) => l.name && !cat(l) && lines.find((x) => x.kind === l.kind && x.name.toLowerCase() === l.name.toLowerCase()) === l);
       if (missing.length) { await store.addCategories(missing.map((l) => ({ kind: l.kind, name: l.name }))); S.cats = await store.categories(); }
-      const saved = await store.addBill(bill, lines.map((l) => ({ kind: l.kind, amount: l.amount, gst: 0, occurred_on: bill.bill_date, category_id: cat(l)?.id ?? null, labourer_id: l.who?.id ?? null, party: l.who?.name ?? (l.kind === 'income' ? bill.customer : ''), note: '', method: 'UPI', ...(l.who ? { paid: f.labourpaid.checked } : { pay: l.pay, paid: l.pay >= l.amount }) })));
+      const saved = await store.addBill(bill, lines.map((l) => ({ kind: l.kind, amount: l.amount, gst: l.kind === 'income' ? C.gstOn(C.paise(l.amount), cat(l)?.gst_rate) / 100 : 0, occurred_on: bill.bill_date, category_id: cat(l)?.id ?? null, labourer_id: l.who?.id ?? null, party: l.who?.name ?? (l.kind === 'income' ? bill.customer : ''), note: '', method: 'UPI', ...(l.who ? { paid: f.labourpaid.checked } : { pay: l.pay, paid: l.pay >= l.amount }) })));
       S.bills.push(saved.bill); S.entries.push(...saved.entries); S.payments.push(...saved.payments); sortEntries(); S.billQ = '';
       dlg.close(); location.hash = `bills/${saved.bill.id}`; toast(`Bill ${saved.bill.bill_no} saved`);
     } catch (x) { fail(x?.code === 'duplicate' ? `Bill ${bill.bill_no} already exists. Use another number.` : explain(x)); }
@@ -354,6 +360,13 @@ async function saveBill(f) {
   saving = false;
 }
 
+// GST on income for each bill, newest first.
+function gstBills(list) {
+  const by = [...Map.groupBy(list.filter((e) => e.kind === 'income' && Number(e.gst)), (e) => e.bill_id ?? '')].map(([id, l]) => ({ b: billOf(id), t: C.totals(l) }));
+  if (!by.length) return '<p class="hint">No GST on income yet. Set a GST % on your income categories in <a href="#categories">Categories</a>.</p>';
+  by.sort((x, y) => (y.b?.bill_date ?? '').localeCompare(x.b?.bill_date ?? ''));
+  return `<h3>GST for each bill</h3><ul class="list">${by.map(({ b, t }) => { const inner = `<span class="what"><b>${b ? `Bill ${esc(b.bill_no)}` : 'Not on a bill'}</b><small>${b ? esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · ')) : ''}</small></span><span class="amt"><b>${money(t.gstIn)}</b><small>on ${money(t.income)}</small></span>`; return `<li>${b ? `<a class="entry" href="#bills/${esc(b.id)}">${inner}</a>` : `<span class="entry">${inner}</span>`}</li>`; }).join('')}</ul>`;
+}
 function report() {
   const fy = C.fyOf(S.period.month), months = C.fyMonths(fy), list = S.entries.filter((e) => C.fyOf(e.occurred_on.slice(0, 7)) === fy), by = C.byMonth(S.entries, fy), t = C.totals(list);
   const num = (p) => `<td>${p ? money(p) : '<span class="zero">0</span>'}</td>`;
@@ -365,14 +378,16 @@ function report() {
   return `<div class="head"><h1>Year report</h1>${periodBar(true)}</div>
   ${list.length ? `<div class="row"><p class="lede">Profit and loss for ${C.fyLabel(fy)}, by month.</p><button class="quiet" data-act="csv-year">Download CSV</button></div>
   <div class="scroll" tabindex="0" role="region" aria-label="Profit and loss table"><table><thead><tr><th scope="col">Category</th>${months.map((m) => `<th scope="col">${monthName(m, { month: 'short', year: '2-digit' })}</th>`).join('')}<th scope="col">Total</th></tr></thead><tbody>
-  ${block('income', 'Income')}${block('expense', 'Expenses')}${line('Profit', by.map((m) => m.profit), t.profit, 'sum final')}</tbody></table></div>
-  <section><h2>GST</h2><dl class="gst"><div><dt>Collected on income</dt><dd>${money(t.gstIn)}</dd></div><div><dt>Paid on expenses</dt><dd>${money(t.gstOut)}</dd></div><div><dt>Difference</dt><dd>${money(t.gstIn - t.gstOut)}</dd></div></dl><p class="hint">Adds up the GST you typed on each entry. Check with your accountant before filing.</p></section>`
+  ${block('income', 'Income')}${block('expense', 'Expenses')}${t.gstIn ? line('GST on income', by.map((m) => m.gstIn), t.gstIn, 'sum') : ''}${line('Profit', by.map((m) => m.profit), t.profit, 'sum final')}</tbody></table></div>
+  <section><h2>GST</h2><dl class="gst"><div><dt>To pay on income</dt><dd>${money(t.gstIn)}</dd></div><div><dt>Paid on expenses</dt><dd>${money(t.gstOut)}</dd></div><div><dt>Difference</dt><dd>${money(t.gstIn - t.gstOut)}</dd></div></dl><p class="hint">The GST on income is taken off your profit. Check with your accountant before filing.</p>${gstBills(list)}</section>`
   : `<section class="empty"><h2>Nothing in ${C.fyLabel(fy)}</h2><p>Entries dated April ${fy} to March ${fy + 1} will appear here.</p></section>`}`;
 }
 
-const categories = () => `<div class="head"><h1>Categories</h1></div><div class="cols">${[['income', 'Income'], ['expense', 'Expenses']].map(([kind, title]) => `<section><h2>${title}</h2>
-  <ul class="cats">${catsOf(kind).map((c) => { const n = S.entries.filter((e) => e.category_id === c.id).length; return `<li><form data-form="rename" data-id="${esc(c.id)}"><input name="name" maxlength="60" aria-label="Category name" value="${esc(c.name)}"><button class="quiet save">Save</button></form><small>${n} ${n === 1 ? 'entry' : 'entries'}</small><button class="quiet" data-act="delcat" data-id="${esc(c.id)}" data-n="${n}" aria-label="Delete ${esc(c.name)}">Delete</button></li>`; }).join('')}</ul>
-  <form data-form="newcat" data-kind="${kind}" class="newcat"><input name="name" maxlength="60" aria-label="New ${kind} category" placeholder="New category" required><button class="quiet">Add</button></form></section>`).join('')}</div>`;
+const rateBox = (v, label) => `<span class="rate"><input name="rate" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${label}" value="${v}"><i>% GST</i></span>`;
+const noGst = (c) => (Number(c.gst_rate) ? S.entries.filter((e) => e.kind === 'income' && e.category_id === c.id && !Number(e.gst)).length : 0);
+const categories = () => `<div class="head"><h1>Categories</h1></div><div class="cols">${[['income', 'Income'], ['expense', 'Expenses']].map(([kind, title]) => `<section><h2>${title}</h2>${kind === 'income' ? '<p class="hint">Set the GST % you pay the government on each kind of income. New bills use it. Saved bills keep their GST.</p>' : ''}
+  <ul class="cats ${kind === 'income' ? 'rates' : ''}">${catsOf(kind).map((c) => { const n = S.entries.filter((e) => e.category_id === c.id).length; return `<li><form data-form="rename" data-id="${esc(c.id)}"><input name="name" maxlength="60" aria-label="Category name" value="${esc(c.name)}">${kind === 'income' ? rateBox(Number(c.gst_rate) || '', `GST % for ${esc(c.name)}`) : ''}<button class="quiet save">Save</button></form><small>${n} ${n === 1 ? 'entry' : 'entries'}</small><button class="quiet" data-act="delcat" data-id="${esc(c.id)}" data-n="${n}" aria-label="Delete ${esc(c.name)}">Delete</button>${noGst(c) ? `<button class="quiet wide" data-act="apply-gst" data-id="${esc(c.id)}">Add ${Number(c.gst_rate)}% GST to ${noGst(c)} saved ${noGst(c) === 1 ? 'entry' : 'entries'} without GST</button>` : ''}</li>`; }).join('')}</ul>
+  <form data-form="newcat" data-kind="${kind}" class="newcat"><input name="name" maxlength="60" aria-label="New ${kind} category" placeholder="New category" required>${kind === 'income' ? rateBox('', 'GST % for the new category') : ''}<button class="quiet">Add</button></form></section>`).join('')}</div>`;
 
 function render() {
   linkPayments();
@@ -395,7 +410,7 @@ function drawChart() {
     ${[0, 0.5, 1].map((f) => `<line class="${f ? 'grid' : 'axis'}" x1="${L}" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}"/><text x="${L - 8}" y="${y(max * f) + 4}" text-anchor="end">${short(max * f)}</text>`).join('')}
     ${data.map((d, i) => { const x = L + band * i, mid = x + band / 2; return `<g class="m" tabindex="0" role="button" data-act="pick" data-v="${d.ym}" data-i="${i}" aria-label="${monthName(d.ym)}: income ${money(d.income)}, expenses ${money(d.expense)}"><rect class="hit ${S.period.mode === 'month' && d.ym === S.period.month ? 'sel' : ''}" x="${x}" y="${T}" width="${band}" height="${H - T}" rx="4"/>${col(mid - bw - 1, d.income, 'inc')}${col(mid + 1, d.expense, 'exp')}<text x="${mid}" y="${H - 7}" text-anchor="middle">${monthName(d.ym, { month: 'short' }).slice(0, band < 34 ? 1 : 3)}</text></g>`; }).join('')}</svg><div class="tip" hidden></div>`;
   const tip = $('.tip', box);
-  const show = (g) => { const d = data[g.dataset.i]; tip.innerHTML = `<b>${monthName(d.ym)}</b><span><i class="dot inc"></i>Income ${money(d.income)}</span><span><i class="dot exp"></i>Expenses ${money(d.expense)}</span><span>${d.profit < 0 ? 'Loss' : 'Profit'} ${money(Math.abs(d.profit))}</span>`; tip.hidden = false; tip.style.left = `${Math.max(0, Math.min(W - tip.offsetWidth, L + band * (Number(g.dataset.i) + 0.5) - tip.offsetWidth / 2))}px`; };
+  const show = (g) => { const d = data[g.dataset.i]; tip.innerHTML = `<b>${monthName(d.ym)}</b><span><i class="dot inc"></i>Income ${money(d.income)}</span><span><i class="dot exp"></i>Expenses ${money(d.expense)}</span>${d.gstIn ? `<span>GST ${money(d.gstIn)}</span>` : ''}<span>${d.profit < 0 ? 'Loss' : 'Profit'} ${money(Math.abs(d.profit))}</span>`; tip.hidden = false; tip.style.left = `${Math.max(0, Math.min(W - tip.offsetWidth, L + band * (Number(g.dataset.i) + 0.5) - tip.offsetWidth / 2))}px`; };
   for (const g of box.querySelectorAll('.m')) { g.onpointerenter = g.onfocus = () => show(g); g.onpointerleave = g.onblur = () => { tip.hidden = true; }; }
 }
 let lastW = innerWidth;
@@ -415,7 +430,7 @@ function openEntry(e, preset) {
   <label class="full">Bill number (optional)<input name="bill" list="bill-nos" autocomplete="off" value="${esc(billNo(v.bill_id))}"></label><datalist id="bill-nos">${S.bills.map((b) => `<option value="${esc(b.bill_no)}">${esc(b.customer)}</option>`).join('')}</datalist>
   <label class="full"><span id="party-label"></span><input name="party" maxlength="120" list="parties" autocomplete="off" value="${esc(v.party)}"></label><datalist id="parties"></datalist>
   <label>Payment method<select name="method">${METHODS.map((m) => `<option ${m === v.method ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
-  <label>GST included (optional)<input name="gst" inputmode="decimal" autocomplete="off" placeholder="0" value="${Number(v.gst) ? esc(v.gst) : ''}"></label>
+  <label>GST in rupees (optional)<input name="gst" inputmode="decimal" autocomplete="off" placeholder="0" ${!e || (Number(v.gst) && C.paise(v.gst) === C.gstOn(C.paise(v.amount), rateOf(v.category_id))) ? 'data-auto="1"' : ''} value="${Number(v.gst) ? esc(v.gst) : ''}"></label><p class="full" id="gst-tip"></p>
   <label class="full">Note (optional)<input name="note" maxlength="1000" autocomplete="off" value="${esc(v.note)}"></label>
   ${v.settled ? `<p class="hint full">${money(v.settled)} ${v.kind === 'income' ? 'received' : 'paid'} so far. Add or remove payments on the bill's page.</p>` : `<label class="check full"><input type="checkbox" name="paid" ${v.paid ? 'checked' : ''}><span id="paid-label"></span></label>`}</div>
   <p class="err" role="alert"></p><div class="dfoot">${e ? '<button type="button" class="quiet danger" data-act="delete">Delete</button>' : ''}<button class="primary">${e ? 'Save changes' : 'Add entry'}</button></div></form>`;
@@ -426,9 +441,16 @@ function openEntry(e, preset) {
 function syncKind(selected) {
   const f = $('#entry-form'), inc = f.kind.value === 'income';
   f.category_id.innerHTML = '<option value="">No category</option>' + catsOf(f.kind.value).map((c) => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  syncGst();
   $('#party-label').textContent = inc ? 'Customer (optional)' : 'Supplier (optional)';
   if ($('#paid-label')) $('#paid-label').textContent = inc ? 'Money received in full' : 'Paid in full';
   $('#parties').innerHTML = [...new Set(S.entries.filter((e) => e.kind === f.kind.value && e.party).map((e) => e.party))].slice(0, 200).map((p) => `<option value="${esc(p)}">`).join('');
+}
+// Fills in the GST from the category's rate, unless it was typed by hand. Then it offers the rate instead.
+function syncGst() {
+  const f = $('#entry-form'), rate = f.kind.value === 'income' ? rateOf(f.category_id.value) : 0, g = C.gstOn(C.paise(C.parseAmount(f.amount.value) ?? 0), rate);
+  if (f.gst.dataset.auto) f.gst.value = g ? g / 100 : '';
+  $('#gst-tip').innerHTML = g && C.paise(C.parseAmount(f.gst.value) ?? 0) !== g ? `<button type="button" class="quiet" data-act="use-gst">Use ${rate}% GST: ${money(g)}</button>` : '';
 }
 // Clears old errors and returns a function that shows a new one.
 function failer(f) {
@@ -510,6 +532,13 @@ const acts = {
     try { await busy(b, () => store.deleteEntry(editing)); S.entries = S.entries.filter((e) => e.id !== editing); dlg.close(); render(); toast('Entry deleted'); }
     catch (x) { $('.err', dlg).textContent = explain(x); } finally { saving = false; }
   },
+  'use-gst': () => { const f = $('#entry-form'); f.gst.dataset.auto = '1'; syncGst(); },
+  'apply-gst': async (b) => {
+    if (!armed(b, 'This lowers their profit. Tap again to add GST')) return;
+    const got = new Map((await busy(b, () => store.applyGst(b.dataset.id))).map((e) => [e.id, e.gst]));
+    for (const e of S.entries) if (got.has(e.id)) e.gst = got.get(e.id);
+    render(); toast(`GST added to ${got.size} ${got.size === 1 ? 'entry' : 'entries'}`);
+  },
   delcat: async (b) => {
     const n = Number(b.dataset.n);
     if (!armed(b, n ? `Delete? ${n} will have no category` : 'Delete for good?')) return;
@@ -523,6 +552,7 @@ document.addEventListener('click', (ev) => { const b = ev.target.closest('[data-
 document.addEventListener('keydown', (ev) => { const g = ev.target.closest?.('g[data-act]'); if (g && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); run(g); } });
 document.addEventListener('input', (ev) => { if (ev.target.id === 'q') { S.filter.q = ev.target.value; $('#results').innerHTML = results(); }
   if (ev.target.id === 'bq') { S.billQ = ev.target.value; $('#bill-results').innerHTML = billResults(); }
+  if (ev.target.form?.id === 'entry-form' && ['amount', 'gst'].includes(ev.target.name)) { if (ev.target.name === 'gst') delete ev.target.dataset.auto; syncGst(); }
   if (ev.target.name?.startsWith('pay-')) delete ev.target.dataset.follow;
   if (ev.target.form?.id === 'bill-form' && !ev.target.form.dataset.id) billSum(); });
 document.addEventListener('change', (ev) => {
@@ -530,8 +560,9 @@ document.addEventListener('change', (ev) => {
   if (t.name === 'kind') syncKind();
   if (t.name === 'lab') { if (t.form.id === 'bill-form') { billSum(); pickLabel(t.form); } else labourSum(); }
   if (t.name === 'day') labourDay();
+  if (t.name === 'category_id') syncGst();
   if (t.name === 'cat') {
-    delete t.closest('.line').dataset.auto;
+    delete t.closest('.line').dataset.auto; billSum();
     if (t.value === '+' && t.tagName === 'SELECT') { t.outerHTML = `<input name="cat" maxlength="60" autocomplete="off" placeholder="New category name" aria-label="New category name">`; $('.line input[name=cat]:placeholder-shown', dlg)?.focus(); }
     else if (t.value) t.closest('.line').querySelector('[name=amt]').focus();
   }
@@ -549,10 +580,12 @@ document.addEventListener('submit', async (ev) => {
   const name = f.elements.name.value.trim(), kind = f.dataset.kind ?? S.cats.find((c) => c.id === f.dataset.id)?.kind;
   if (!name) return toast('Type a category name first.');
   if (S.cats.some((c) => c.kind === kind && c.id !== f.dataset.id && c.name.toLowerCase() === name.toLowerCase())) return toast('You already have a category with that name.');
+  const rate = f.elements.rate ? (f.elements.rate.value.trim() ? C.parseAmount(f.elements.rate.value.replace('%', '')) : 0) : undefined;
+  if (rate === null || rate >= 100) { toast('Enter a GST % from 0 to 99.99.'); return f.elements.rate.focus(); }
   try {
     await busy($('button', f), async () => {
-      if (f.dataset.form === 'newcat') { await store.addCategories([{ kind, name }]); S.cats = await store.categories(); redraw(`[data-kind=${kind}] input`); toast('Category added'); }
-      else { const saved = await store.renameCategory(f.dataset.id, name); S.cats = S.cats.map((c) => (c.id === saved.id ? saved : c)); render(); toast('Category renamed'); }
+      if (f.dataset.form === 'newcat') { await store.addCategories([{ kind, name, gst_rate: rate }]); S.cats = await store.categories(); redraw(`[data-kind=${kind}] input`); toast('Category added'); }
+      else { const saved = await store.renameCategory(f.dataset.id, name, rate); S.cats = S.cats.map((c) => (c.id === saved.id ? saved : c)); render(); toast('Category saved'); }
     });
   } catch (x) { toast(explain(x)); }
 });
