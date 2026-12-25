@@ -1,0 +1,68 @@
+// Pure calculations. Money is summed in whole paise so totals never drift.
+export const paise = (v) => Math.round(Number(v) * 100);
+export const pad = (n) => String(n).padStart(2, '0');
+export const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+// A financial year runs April to March and is named by its starting year.
+export const fyOf = (ym) => { const [y, m] = ym.split('-').map(Number); return m >= 4 ? y : y - 1; };
+export const fyMonths = (fy) => Array.from({ length: 12 }, (_, i) => {
+  const m = ((i + 3) % 12) + 1;
+  return `${m >= 4 ? fy : fy + 1}-${pad(m)}`;
+});
+export const fyLabel = (fy) => `${fy}–${pad((fy + 1) % 100)}`;
+export const shiftMonth = (ym, by) => {
+  const [y, m] = ym.split('-').map(Number);
+  const n = y * 12 + (m - 1) + by;
+  return `${Math.floor(n / 12)}-${pad((n % 12) + 1)}`;
+};
+export const inPeriod = (e, p) => {
+  const ym = e.occurred_on.slice(0, 7);
+  return p.mode === 'month' ? ym === p.month : fyOf(ym) === fyOf(p.month);
+};
+
+export function totals(entries) {
+  const t = { income: 0, expense: 0, gstIn: 0, gstOut: 0, toCollect: 0, toPay: 0 };
+  for (const e of entries) {
+    const a = paise(e.amount), g = paise(e.gst || 0);
+    t[e.kind] += a;
+    if (e.kind === 'income') { t.gstIn += g; if (!e.paid) t.toCollect += a; }
+    else { t.gstOut += g; if (!e.paid) t.toPay += a; }
+  }
+  t.profit = t.income - t.expense;
+  return t;
+}
+
+// Largest first. Entries without a category are grouped under ''.
+export function byCategory(entries, kind) {
+  const m = new Map();
+  for (const e of entries) if (e.kind === kind) m.set(e.category_id || '', (m.get(e.category_id || '') || 0) + paise(e.amount));
+  return [...m].map(([id, sum]) => ({ id, sum })).sort((a, b) => b.sum - a.sum);
+}
+
+export const byMonth = (entries, fy) => fyMonths(fy).map((ym) => ({ ym, ...totals(entries.filter((e) => e.occurred_on.startsWith(ym))) }));
+
+export function niceMax(v) {
+  if (v <= 0) return 100000;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return [1, 2, 4, 5, 8, 10].map((n) => n * p).find((n) => n >= v);
+}
+
+// Accepts "1,25,000.50" and "₹ 500". Returns null when it is not a plain amount.
+export function parseAmount(s) {
+  const t = String(s).replace(/[₹,\s]/g, '');
+  if (!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(t)) return null;
+  const n = Number(t);
+  return n < 1e12 ? n : null;
+}
+
+// A leading = + - @ would run as a formula in Excel, so text cells get a quote.
+const cell = (v) => {
+  let s = String(v ?? '');
+  if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+export function toCsv(entries, catName) {
+  const rows = [['Date', 'Type', 'Customer or supplier', 'Category', 'Amount', 'GST included', 'Method', 'Settled', 'Note']];
+  for (const e of entries) rows.push([e.occurred_on, e.kind === 'income' ? 'Income' : 'Expense', e.party, catName(e.category_id), Number(e.amount), Number(e.gst || 0), e.method, e.paid ? 'Yes' : 'No', e.note]);
+  return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n');
+}
