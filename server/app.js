@@ -1,9 +1,12 @@
 // The whole server: one endpoint. There is no sign-in, so anyone who can open the page can read and
 // change entries. `query(sql, params)` is any Postgres client.
 const MAX_BODY = 100_000;
-const ENTRY = 'id, kind, amount::text, gst::text, occurred_on::text, category_id, bill_id, party, note, method, paid, created_at';
-const FIELDS = ['kind', 'amount', 'gst', 'occurred_on', 'category_id', 'bill_id', 'party', 'note', 'method', 'paid'];
+const ENTRY = 'id, kind, amount::text, gst::text, occurred_on::text, category_id, bill_id, labourer_id, party, note, method, paid, created_at';
+const FIELDS = ['kind', 'amount', 'gst', 'occurred_on', 'category_id', 'bill_id', 'labourer_id', 'party', 'note', 'method', 'paid'];
 const BILL = 'id, bill_no, bill_date::text, customer, note, created_at';
+const LABOURER = 'id, name, salary::text, active';
+const ROW = 'kind text, amount numeric, gst numeric, occurred_on date, category_id uuid, labourer_id uuid, party text, note text, method text, paid boolean';
+const COLS = 'kind, amount, gst, occurred_on, category_id, labourer_id, party, note, method, paid';
 
 class Fail extends Error { constructor(status, code, message) { super(message); Object.assign(this, { status, code }); } }
 const one = (rows) => { if (!rows.length) throw new Fail(404, 'not_found', 'Not found'); return rows[0]; };
@@ -19,12 +22,20 @@ export function createApp({ query, origins }) {
     addBill: async ({ bill, entries }) => one(await rows(`with b as (
         insert into bt_bills (bill_no, bill_date, customer, note) values ($1, $2, $3, $4) returning ${BILL}
       ), e as (
-        insert into bt_entries (bill_id, kind, amount, gst, occurred_on, category_id, party, note, method, paid)
-        select b.id, x.* from b, jsonb_to_recordset($5::jsonb) as x(kind text, amount numeric, gst numeric, occurred_on date, category_id uuid, party text, note text, method text, paid boolean)
+        insert into bt_entries (bill_id, ${COLS})
+        select b.id, x.* from b, jsonb_to_recordset($5::jsonb) as x(${ROW})
         returning ${ENTRY}
       ) select (select row_to_json(b) from b) as bill, (select coalesce(json_agg(e), '[]') from e) as entries`,
       [bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note, JSON.stringify(entries ?? [])])),
     updateBill: async ({ id, bill }) => one(await rows(`update bt_bills set bill_no = $2, bill_date = $3, customer = $4, note = $5 where id = $1 returning ${BILL}`, [id, bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note])),
+    addToBill: ({ id, entries }) => rows(`insert into bt_entries (bill_id, ${COLS}) select $1::uuid, x.* from jsonb_to_recordset($2::jsonb) as x(${ROW}) returning ${ENTRY}`, [id, JSON.stringify(entries ?? [])]),
+    labourers: () => rows(`select ${LABOURER} from bt_labourers order by lower(name), id`),
+    addLabourer: async ({ name, salary }) => one(await rows(`insert into bt_labourers (name, salary) values ($1, $2) returning ${LABOURER}`, [name, salary])),
+    updateLabourer: async ({ id, name, salary }) => one(await rows(`update bt_labourers set name = $2, salary = $3 where id = $1 returning ${LABOURER}`, [id, name, salary])),
+    // Past payments still need the name, so only someone without any is really deleted.
+    removeLabourer: async ({ id }) => one(await rows(`with gone as (delete from bt_labourers l where id = $1 and not exists (select 1 from bt_entries e where e.labourer_id = l.id) returning id),
+        hidden as (update bt_labourers l set active = false where id = $1 and exists (select 1 from bt_entries e where e.labourer_id = l.id) returning id)
+      select id, true as deleted from gone union all select id, false from hidden`, [id])),
     // Its entries go with it.
     deleteBill: async ({ id }) => one(await rows('delete from bt_bills where id = $1 returning id', [id])),
     addEntry: async ({ data }) => {

@@ -84,3 +84,13 @@ export function nextBillNo(bills) {
   const used = new Set(bills.map((b) => b.bill_no.toLowerCase()));
   for (let n = Number(digits) + 1; ; n++) { const no = head + String(n).padStart(digits.length, '0'); if (!used.has(no.toLowerCase())) return no; }
 }
+
+// Labour paid per person: totals for the whole list, and day by day with the newest day first.
+export function labourReport(entries) {
+  const people = (list) => [...Map.groupBy(list, (e) => e.labourer_id || `name:${e.party}`)].map(([key, l]) => ({
+    key, party: l[0].party, sum: l.reduce((s, e) => s + paise(e.amount), 0), unpaid: l.reduce((s, e) => s + (e.paid ? 0 : paise(e.amount)), 0),
+    days: new Set(l.map((e) => e.occurred_on)).size, bills: [...new Set(l.map((e) => e.bill_id).filter(Boolean))],
+  })).sort((a, b) => b.sum - a.sum || a.party.localeCompare(b.party));
+  const sum = (list) => list.reduce((s, e) => s + paise(e.amount), 0);
+  return { total: sum(entries), people: people(entries), days: [...Map.groupBy(entries, (e) => e.occurred_on)].sort(([a], [b]) => b.localeCompare(a)).map(([day, l]) => ({ day, total: sum(l), people: people(l) })) };
+}

@@ -45,3 +45,10 @@ test('next bill number follows the last one', () => {
   assert.equal(c.nextBillNo([]), '1'); assert.equal(c.nextBillNo([b('9')]), '10'); assert.equal(c.nextBillNo([b('INV-009')]), 'INV-010');
   assert.equal(c.nextBillNo([b('5', { created_at: '2026-12-26T10:00:00Z' }), b('6')]), '7'); assert.equal(c.nextBillNo([b('Ravi')]), 'Ravi-1');
 });
+test('labour report adds up per person and per day', () => {
+  const l = (labourer_id, party, amount, occurred_on, o) => e({ kind: 'expense', labourer_id, party, amount, occurred_on, bill_id: 'b1', ...o });
+  const r = c.labourReport([l('1', 'Mani', 800, '2026-12-24'), l('1', 'Mani', 800, '2026-12-25'), l('1', 'Mani', 800, '2026-12-25', { bill_id: 'b2', paid: false }), l('2', 'Ravi', 700.5, '2026-12-25'), l(null, '', 100, '2026-12-24')]);
+  assert.equal(r.total, 320050); assert.deepEqual(r.days.map((d) => [d.day, d.total]), [['2026-12-25', 230050], ['2026-12-24', 90000]]);
+  assert.deepEqual(r.people.map((p) => [p.key, p.sum, p.unpaid, p.days]), [['1', 240000, 80000, 2], ['2', 70050, 0, 1], ['name:', 10000, 0, 1]]);
+  assert.deepEqual(r.days[0].people[0].bills, ['b1', 'b2']); assert.equal(c.labourReport([]).total, 0);
+});

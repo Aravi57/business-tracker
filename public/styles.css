@@ -74,13 +74,16 @@ dialog form{padding:1rem 1.5rem 1.5rem;display:grid;gap:1rem}.dhead{display:flex
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.full{grid-column:1/-1}.fields .money{font-size:1.75rem;font-weight:600;min-height:60px}.dfoot{display:flex;justify-content:flex-end;gap:.75rem}.dfoot .danger{margin-right:auto}
 .lines{border:0;margin:0;padding:0;min-width:0;display:grid;gap:.6rem}.lines legend{display:flex;justify-content:space-between;width:100%;padding:0 0 .5rem;font-weight:650}.lines legend b{font-variant-numeric:tabular-nums}.line{display:grid;grid-template-columns:minmax(0,1fr) 8.5rem 44px;gap:.5rem}.lines .row{gap:.25rem 1rem}
 dialog .dfoot{position:sticky;bottom:0;background:var(--bg);padding:.6rem 0}
+.pick{border:1px solid var(--field);border-radius:8px}.pick summary{min-height:44px;padding:.6rem .75rem;cursor:pointer;overflow-wrap:anywhere}.opts{border-top:1px solid var(--line);max-height:264px;overflow:auto;padding:0 .75rem}.opts .check span{flex:1;min-width:0;overflow-wrap:anywhere}.opts b,.num{font-weight:600;font-variant-numeric:tabular-nums}
+.people li{grid-template-columns:minmax(0,1fr) auto}.people form{display:grid;grid-template-columns:minmax(0,1fr) 7rem}.people form:focus-within{grid-template-columns:minmax(0,1fr) 7rem auto}.newlab{display:grid;grid-template-columns:minmax(0,1fr) 7rem auto;max-width:620px}.people{max-width:620px}
+.plain{justify-content:space-between;padding:.7rem .5rem}.plain .what small,.plain .amt small{color:var(--soft);font-size:.8125rem}.plain .amt .tag{background:var(--tint);color:var(--accent);padding:0 .5rem;border-radius:5px;font-weight:600}.plain b{font-weight:600}
 #toast{position:fixed;left:50%;bottom:1.75rem;transform:translate(-50%,20px);padding:.7rem 1.1rem;border-radius:9px;background:var(--ink);color:var(--bg);font-weight:500;opacity:0;visibility:hidden;transition:opacity .18s,transform .18s,visibility .18s;z-index:9;max-width:calc(100vw - 2rem)}#toast.on{opacity:1;visibility:visible;transform:translate(-50%,0)}
 .skel{display:grid;gap:1.25rem}.skel i{height:130px;border-radius:12px;background:var(--panel);animation:pulse 1.2s ease-in-out infinite alternate}@keyframes pulse{to{opacity:.5}}
 
 @media(max-width:800px){
   .app{display:block}.side{position:static;height:auto;flex-direction:row;align-items:center;justify-content:space-between;padding:max(.4rem,env(safe-area-inset-top)) 1rem .4rem}
-  nav{position:fixed;inset:auto 0 0;z-index:4;grid-template-columns:repeat(5,1fr);gap:0;background:var(--bg);border-top:1px solid var(--line);padding:4px 4px max(4px,env(safe-area-inset-bottom))}
-  nav a{flex-direction:column;justify-content:center;gap:2px;min-height:52px;padding:0;font-size:.75rem;color:var(--soft)}nav a[aria-current]{background:none;color:var(--accent)}.side nav :focus-visible{outline-color:var(--accent)}
+  nav{position:fixed;inset:auto 0 0;z-index:4;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;background:var(--bg);border-top:1px solid var(--line);padding:4px 4px max(4px,env(safe-area-inset-bottom))}
+  nav a{flex-direction:column;justify-content:center;gap:2px;min-height:52px;padding:0;font-size:.6875rem;white-space:nowrap;color:var(--soft)}nav a[aria-current]{background:none;color:var(--accent)}.side nav :focus-visible{outline-color:var(--accent)}
   main#main{padding:1.25rem 1rem 10rem;gap:1.75rem}.head{align-items:flex-start}.head .period{width:100%;justify-content:space-between}.step{flex:1 0 100%;justify-content:space-between;background:var(--panel);border-radius:10px}
   .fab{bottom:calc(76px + env(safe-area-inset-bottom))}#toast{bottom:calc(140px + env(safe-area-inset-bottom));width:max-content}
   .result{grid-template-columns:1fr}.big{font-size:2.5rem}.filters{grid-template-columns:1fr 1fr}.filters input[type=search],.filters select{grid-column:1/-1}
@@ -88,3 +91,4 @@ dialog .dfoot{position:sticky;bottom:0;background:var(--bg);padding:.6rem 0}
   dialog{width:100%;max-width:none;margin:auto 0 0;border-radius:16px 16px 0 0}dialog form{padding:.75rem 1rem max(1rem,env(safe-area-inset-bottom))}.fields{gap:.8rem}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:800px){.people form,.people form:focus-within{grid-template-columns:minmax(0,1fr) 5rem}.people .save{grid-column:1/-1}.people input{padding-inline:.5rem}}

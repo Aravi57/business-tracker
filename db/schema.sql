@@ -39,3 +39,16 @@ create table if not exists bt_bills (
 create unique index if not exists bt_bills_no on bt_bills (lower(bill_no));
 alter table bt_entries add column if not exists bill_id uuid references bt_bills (id) on delete cascade;
 create index if not exists bt_entries_bill on bt_entries (bill_id);
+
+-- Labourers and the fixed amount each is paid per bill. Someone with past work is hidden, not deleted.
+create table if not exists bt_labourers (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (name = btrim(name) and char_length(name) between 1 and 80),
+  salary numeric(12,2) not null check (salary > 0),
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists bt_labourers_name on bt_labourers (lower(name)) where active;
+-- A labour payment is an expense entry that names its labourer. It keeps the amount paid at the time.
+alter table bt_entries add column if not exists labourer_id uuid references bt_labourers (id) check (labourer_id is null or kind = 'expense');
+create index if not exists bt_entries_labourer on bt_entries (labourer_id);

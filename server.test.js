@@ -57,3 +57,20 @@ test('a bill saves with all its entries, or not at all', async () => {
   assert.deepEqual((await mine('entries')).data.map((e) => e.id), [other.id]);
   await mine('deleteEntry', { id: other.id });
 });
+test('labourers, their payments, and removing them', async () => {
+  const mani = (await mine('addLabourer', { name: 'Mani', salary: 800 })).data, spare = (await mine('addLabourer', { name: 'Spare', salary: 500 })).data;
+  assert.deepEqual([mani.salary, mani.active], ['800.00', true]);
+  assert.equal((await mine('addLabourer', { name: 'mani', salary: 900 })).status, 409);
+  for (const bad of [{ name: 'X', salary: 0 }, { name: ' ', salary: 5 }, { name: 'X' }]) assert.equal((await mine('addLabourer', bad)).status, 400);
+  const pay = { ...base, kind: 'expense', amount: 800, gst: 0, party: 'Mani', labourer_id: mani.id };
+  const { bill, entries } = (await mine('addBill', { bill: { bill_no: 'L1', bill_date: '2026-12-25', customer: '', note: '' }, entries: [pay] })).data;
+  assert.equal(entries[0].labourer_id, mani.id);
+  assert.equal((await mine('addToBill', { id: bill.id, entries: [{ ...pay, occurred_on: '2026-12-26' }] })).data[0].bill_id, bill.id);
+  assert.equal((await mine('addToBill', { id: bill.id, entries: [{ ...pay, kind: 'income' }] })).status, 400);
+  assert.equal((await mine('updateLabourer', { id: mani.id, name: 'Mani K', salary: 900 })).data.salary, '900.00');
+  assert.ok((await mine('entries')).data.every((e) => e.amount === '800.00')); // old payments keep their amount
+  assert.equal((await mine('removeLabourer', { id: mani.id })).data.deleted, false); assert.equal((await mine('removeLabourer', { id: spare.id })).data.deleted, true);
+  assert.deepEqual((await mine('labourers')).data.map((l) => [l.name, l.active]), [['Mani K', false]]);
+  assert.equal((await mine('addLabourer', { name: 'Mani K', salary: 900 })).status, 200); // the name is free again
+  await mine('deleteBill', { id: bill.id }); assert.equal((await mine('entries')).data.length, 0);
+});

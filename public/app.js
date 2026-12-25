@@ -5,10 +5,11 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const METHODS = ['UPI', 'Cash', 'Bank transfer', 'Card', 'Cheque', 'Other'];
 const STARTERS = { income: ['Sales', 'Services', 'Other income'], expense: ['Purchases', 'Transport', 'Labour', 'Rent', 'Salaries', 'Utilities', 'Marketing', 'Software and phone', 'Bank charges', 'Taxes and fees', 'Other expenses'] };
-const TABS = [['overview', 'Overview'], ['bills', 'Bills'], ['entries', 'Entries'], ['report', 'Year report'], ['categories', 'Categories']];
+const TABS = [['overview', 'Overview'], ['bills', 'Bills'], ['labour', 'Labour List'], ['entries', 'Entries'], ['report', 'Report'], ['categories', 'Categories']];
 const ICONS = {
   overview: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
   bills: '<path d="M5 3v18l3-2 2 2 2-2 2 2 2-2 3 2V3zM9 8h6M9 12h6"/>',
+  labour: '<path d="M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-7 7-7s7 3 7 7M16 3.5a4 4 0 010 7M18 14.5c2.500 1 4 3.500 4 6.500"/>',
   entries: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   report: '<path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7"/>',
   categories: '<path d="M4 4h7l9 9-7 7-9-9zM8 8h.01"/>',
@@ -31,11 +32,13 @@ const dayName = (iso) => at(iso).toLocaleDateString('en-IN', { weekday: 'short',
 // ---------- state ----------
 const today = () => C.isoDay(new Date());
 const route = () => { const [t, id = ''] = location.hash.slice(1).split('/'); return TABS.some(([x]) => x === t) ? { tab: t, bill: t === 'bills' ? id : '' } : { tab: 'overview', bill: '' }; };
-const fresh = () => ({ ...route(), entries: null, cats: [], bills: [], billQ: '', error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
+const fresh = () => ({ ...route(), entries: null, cats: [], bills: [], labourers: [], billQ: '', error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
 const S = fresh();
 const catName = (id) => S.cats.find((c) => c.id === id)?.name ?? 'No category';
 const billOf = (id) => S.bills.find((b) => b.id === id);
 const billNo = (id) => billOf(id)?.bill_no ?? '';
+const isLabour = (e) => e.kind === 'expense' && (!!e.labourer_id || catName(e.category_id).toLowerCase() === 'labour');
+const labourers = () => S.labourers.filter((l) => l.active).sort((a, b) => a.name.localeCompare(b.name));
 const catsOf = (kind) => S.cats.filter((c) => c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
 const sortEntries = () => S.entries.sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || String(b.created_at).localeCompare(String(a.created_at)));
 const inView = () => S.entries.filter((e) => C.inPeriod(e, S.period));
@@ -64,13 +67,13 @@ async function load() {
   S.error = '';
   render();
   try {
-    let [entries, cats, bills] = await Promise.all([store.entries(), store.categories(), store.bills()]);
+    let [entries, cats, bills, people] = await Promise.all([store.entries(), store.categories(), store.bills(), store.labourers()]);
     if (!cats.length) {
       await store.addCategories(Object.entries(STARTERS).flatMap(([kind, names]) => names.map((name) => ({ kind, name }))));
       cats = await store.categories();
     }
     if (n !== loadNo) return;
-    S.entries = entries; S.cats = cats; S.bills = bills; sortEntries();
+    S.entries = entries; S.cats = cats; S.bills = bills; S.labourers = people; sortEntries();
   } catch (err) { if (n !== loadNo) return; S.error = explain(err); }
   render();
 }
@@ -97,7 +100,7 @@ function overview() {
     <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div></dl>
     <p class="hint">Includes entries that are not settled yet.${t.gstIn || t.gstOut ? ` GST in these amounts: ${money(t.gstIn)} on income, ${money(t.gstOut)} on expenses.` : ''}</p>
   </section>
-  <section><div class="row"><h2>Income and expenses, ${C.fyLabel(fy)}</h2><div class="legend"><span><i class="dot inc"></i>Income</span><span><i class="dot exp"></i>Expenses</span></div></div><div id="chart"></div><p class="hint">Select a month to open it. The full table is in <a href="#report">Year report</a>.</p></section>
+  <section><div class="row"><h2>Income and expenses, ${C.fyLabel(fy)}</h2><div class="legend"><span><i class="dot inc"></i>Income</span><span><i class="dot exp"></i>Expenses</span></div></div><div id="chart"></div><p class="hint">Select a month to open it. The full table is in <a href="#report">Report</a>.</p></section>
   <div class="cols"><section><h2>Where money went</h2>${bars(list, 'expense')}</section><section><h2>Where money came from</h2>${bars(list, 'income')}</section></div>
   <section><h2>Not settled yet</h2>${open.length ? `<p class="lede">${money(due.toCollect)} to collect and ${money(due.toPay)} to pay, across all dates.</p>${rows([...open].reverse(), true)}` : '<p class="hint">Everything is settled. Entries you save as unpaid will wait here.</p>'}</section>`}`;
 }
@@ -149,17 +152,18 @@ function billView() {
   const b = billOf(S.bill);
   if (!b) return '<section class="empty"><h1>This bill is not here</h1><p>It may have been deleted.</p><a href="#bills">See all bills</a></section>';
   const list = S.entries.filter((e) => e.bill_id === b.id), t = C.totals(list);
-  const part = (kind, title, none) => { const mine = list.filter((e) => e.kind === kind); return `<section><div class="row"><h2>${title}</h2><button class="quiet" data-act="bill-entry" data-kind="${kind}">Add ${kind}</button></div>${mine.length ? rows(mine, true) : `<p class="hint">${none}</p>`}</section>`; };
+  const labour = list.filter(isLabour), paidOut = C.totals(labour).expense;
+  const part = (kind, title, none) => { const mine = kind === 'labour' ? labour : list.filter((e) => e.kind === kind && !isLabour(e)); return `<section><div class="row"><h2>${title}</h2><button class="quiet" data-act="${kind === 'labour' ? 'add-labour' : 'bill-entry'}" data-kind="${kind}">Add ${kind}</button></div>${mine.length ? rows(mine, true) : `<p class="hint">${none}</p>`}</section>`; };
   return `<div class="head"><div><a class="back" href="#bills">All bills</a><h1>Bill ${esc(b.bill_no)}</h1><p class="sub">${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</p>${b.note ? `<p class="sub">${esc(b.note)}</p>` : ''}</div><button class="quiet" data-act="edit-bill">Edit bill</button></div>
   <section class="result" aria-label="Result for this bill"><div><h2>${t.profit < 0 ? 'Loss' : 'Profit'}</h2><p class="big">${money(Math.abs(t.profit))}</p></div>
     <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div></dl>
-    ${t.toCollect || t.toPay ? `<p class="hint">Not settled yet: ${[t.toCollect && `${money(t.toCollect)} to collect`, t.toPay && `${money(t.toPay)} to pay`].filter(Boolean).join(', ')}.</p>` : ''}</section>
-  ${part('income', 'Income', 'No income yet.')}${part('expense', 'Expenses', 'No expenses yet.')}`;
+    ${paidOut ? `<p class="hint">Expenses include ${money(paidOut)} for labour.</p>` : ''}${t.toCollect || t.toPay ? `<p class="hint">Not settled yet: ${[t.toCollect && `${money(t.toCollect)} to collect`, t.toPay && `${money(t.toPay)} to pay`].filter(Boolean).join(', ')}.</p>` : ''}</section>
+  ${part('income', 'Income', 'No income yet.')}${part('expense', 'Expenses', 'No expenses yet.')}${part('labour', 'Labour', 'No labour on this bill yet.')}`;
 }
 // One line of a new bill: a category and an amount.
 function lineRow(kind, auto) {
   const what = kind === 'income' ? 'Income' : 'Expense', pre = auto && catsOf(kind).find((c) => c.name.toLowerCase() === auto.toLowerCase());
-  return `<div class="line" data-kind="${kind}" ${pre ? 'data-auto="1"' : ''}><select name="cat" aria-label="${what} category"><option value="">Choose category</option>${catsOf(kind).map((c) => `<option value="${esc(c.id)}" ${c === pre ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="+">New category…</option></select>
+  return `<div class="line" data-kind="${kind}" ${pre ? 'data-auto="1"' : ''}><select name="cat" aria-label="${what} category"><option value="">Choose category</option>${catsOf(kind).filter((c) => kind === 'income' || c.name.toLowerCase() !== 'labour').map((c) => `<option value="${esc(c.id)}" ${c === pre ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="+">New category…</option></select>
     <input name="amt" inputmode="decimal" autocomplete="off" placeholder="Amount" aria-label="${what} amount in rupees"><button type="button" class="icon" data-act="drop-line" aria-label="Remove this ${what.toLowerCase()} line">${icon('close')}</button></div>`;
 }
 function openBill(b) {
@@ -170,6 +174,7 @@ function openBill(b) {
   <div class="fields"><label>Bill number<input name="bill_no" maxlength="30" autocomplete="off" value="${esc(v.bill_no)}"></label><label>Date<input name="bill_date" type="date" value="${esc(v.bill_date)}"></label>
   <label class="full">Customer (optional)<input name="customer" maxlength="120" autocomplete="off" list="customers" value="${esc(v.customer)}"></label><datalist id="customers">${[...new Set(S.bills.map((x) => x.customer).filter(Boolean))].slice(0, 200).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
   ${b ? '' : `${part('income', 'Income', 'Sales', 'Money received', 'received')}${part('expense', 'Expenses', '', 'Expenses paid', 'settled')}
+  <fieldset class="lines full" data-kind="labour"><legend>Labour<b></b></legend>${labourPick()}${labourers().length ? '<label class="check"><input type="checkbox" name="labourpaid" checked>Labour paid</label>' : ''}</fieldset>
   <p class="live full" aria-live="polite"></p>`}
   <label class="full">Note (optional)<input name="note" maxlength="1000" autocomplete="off" value="${esc(v.note)}"></label></div>
   <p class="err" role="alert"></p><div class="dfoot">${b ? `<button type="button" class="quiet danger" data-act="delete-bill" data-n="${n}">Delete</button>` : ''}<button class="primary">${b ? 'Save changes' : 'Save bill'}</button></div></form>`;
@@ -179,10 +184,79 @@ function openBill(b) {
 }
 function billSum() {
   const f = $('#bill-form'), sum = (kind) => [...f.querySelectorAll(`.line[data-kind=${kind}] [name=amt]`)].reduce((t, el) => t + C.paise(C.parseAmount(el.value) ?? 0), 0);
-  const income = sum('income'), expense = sum('expense');
+  const income = sum('income'), expense = sum('expense'), labour = pickedLabour(f).reduce((t, l) => t + C.paise(l.salary), 0);
+  $('.lines[data-kind=labour] legend b', f).textContent = money(labour);
   $('.lines[data-kind=income] legend b', f).textContent = money(income); $('.lines[data-kind=expense] legend b', f).textContent = money(expense);
-  $('.live', f).textContent = signed({ profit: income - expense });
+  $('.live', f).textContent = signed({ profit: income - expense - labour });
 }
+// The drop-down of labourers with checkboxes. `done` holds those already on the bill that day.
+function labourPick(done = new Set()) {
+  if (!labourers().length) return '<p class="hint">Add your labourers in Labour List first. You can add labour to this bill after saving it.</p>';
+  return `<details class="pick"><summary><span class="picked">Choose labourers</span></summary><div class="opts">${labourers().map((l) => `<label class="check"><input type="checkbox" name="lab" value="${esc(l.id)}" ${done.has(l.id) ? 'checked disabled' : ''}><span>${esc(l.name)}${done.has(l.id) ? ' (already added)' : ''}</span><b>${money(C.paise(l.salary))}</b></label>`).join('')}</div></details>`;
+}
+const pickedLabour = (f) => [...f.querySelectorAll('[name=lab]:checked:not(:disabled)')].map((x) => S.labourers.find((l) => l.id === x.value));
+function pickLabel(f) { const names = pickedLabour(f).map((l) => l.name), el = $('.picked', f); if (el) el.textContent = names.length ? names.join(', ') : 'Choose labourers'; }
+function openLabour() {
+  const b = billOf(S.bill);
+  dlg.innerHTML = `<form id="labour-form" novalidate><div class="dhead"><h2 id="entry-title">Add labour to bill ${esc(b.bill_no)}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
+  <div class="fields"><label class="full">Date worked<input name="day" type="date" value="${esc(b.bill_date)}"></label><fieldset class="lines full"><legend>Labour<b></b></legend><div id="pick"></div></fieldset>
+  <label class="check full"><input type="checkbox" name="labourpaid" checked>Labour paid</label></div><p class="err" role="alert"></p><div class="dfoot"><button class="primary">Add labour</button></div></form>`;
+  labourDay(); dlg.showModal();
+}
+function labourDay() {
+  const f = $('#labour-form');
+  $('#pick').innerHTML = labourPick(new Set(S.entries.filter((e) => e.bill_id === S.bill && e.occurred_on === f.day.value && e.labourer_id).map((e) => e.labourer_id)));
+  $('.pick', f)?.setAttribute('open', ''); labourSum();
+}
+function labourSum() { const f = $('#labour-form'); $('legend b', f).textContent = money(pickedLabour(f).reduce((t, l) => t + C.paise(l.salary), 0)); pickLabel(f); }
+async function saveLabour(f) {
+  const fail = failer(f), who = pickedLabour(f);
+  if (!f.day.value) return fail('Choose a date.', f.day);
+  if (!who.length) return fail(labourers().length ? 'Tick at least one labourer.' : 'Add your labourers in Labour List first.');
+  saving = true;
+  await busy($('.dfoot .primary', f), async () => {
+    try {
+      const cat = await labourCat();
+      S.entries.push(...await store.addToBill(S.bill, who.map((l) => ({ kind: 'expense', amount: Number(l.salary), gst: 0, occurred_on: f.day.value, category_id: cat, labourer_id: l.id, party: l.name, note: '', method: 'UPI', paid: f.labourpaid.checked }))));
+      sortEntries(); dlg.close(); render(); toast('Labour added');
+    } catch (x) { fail(explain(x)); }
+  });
+  saving = false;
+}
+async function labourCat() {
+  const find = () => S.cats.find((c) => c.kind === 'expense' && c.name.toLowerCase() === 'labour')?.id;
+  if (!find()) { await store.addCategories([{ kind: 'expense', name: 'Labour' }]); S.cats = await store.categories(); }
+  return find() ?? null;
+}
+
+// ---------- labour list ----------
+function labourView() {
+  const r = C.labourReport(inView().filter(isLabour)), who = (p) => esc(S.labourers.find((l) => l.id === p.key)?.name ?? (p.party || 'Name not given'));
+  const due = (p) => (p.unpaid ? `<small class="tag">${p.unpaid === p.sum ? 'To pay' : `${money(p.unpaid)} to pay`}</small>` : '');
+  const line = (p, sub) => `<li class="plain"><span class="what"><b>${who(p)}</b><small>${sub}</small></span><span class="amt"><b>${money(p.sum)}</b>${due(p)}</span></li>`;
+  return `<div class="head"><h1>Labour List</h1></div>
+  <section><h2>Labourers and fixed salary</h2><p class="hint">The fixed salary is added each time someone is ticked on a bill. Changing it does not change bills you already saved.</p>
+  <ul class="cats people">${labourers().map((l) => `<li><form data-form="labourer" data-id="${esc(l.id)}"><input name="name" maxlength="80" aria-label="Labourer name" value="${esc(l.name)}"><input name="salary" inputmode="decimal" aria-label="Fixed salary of ${esc(l.name)} in rupees" value="${esc(String(l.salary).replace(/\.00$/, ''))}"><button class="quiet save">Save</button></form><button class="quiet" data-act="drop-labourer" data-id="${esc(l.id)}" aria-label="Remove ${esc(l.name)}">Remove</button></li>`).join('')}</ul>
+  <form data-form="labourer" class="newcat newlab"><input name="name" maxlength="80" autocomplete="off" aria-label="New labourer name" placeholder="Labourer name"><input name="salary" inputmode="decimal" autocomplete="off" aria-label="Fixed salary in rupees" placeholder="Fixed salary"><button class="primary">Add</button></form></section>
+  <section><div class="row"><h2>Labour paid by day</h2>${periodBar()}</div>${r.days.length ? `<p class="lede">${money(r.total)} for labour in ${esc(periodLabel())}.</p></section>
+  <section><h2>Total for each labourer</h2><ul class="list">${r.people.map((p) => line(p, `${p.days} ${p.days === 1 ? 'day' : 'days'}`)).join('')}</ul></section>
+  ${r.days.map((d) => `<section class="day"><div class="row"><h2>${dayName(d.day)}</h2><b class="num">${money(d.total)}</b></div><ul class="list">${d.people.map((p) => line(p, p.bills.length ? `Bill ${p.bills.map((id) => `<a href="#bills/${esc(id)}">${esc(billNo(id))}</a>`).join(', ')}` : 'No bill')).join('')}</ul></section>`).join('')}`
+    : `<p class="hint">No labour in ${esc(periodLabel())}. Tick labourers on a bill and they will appear here, day by day.</p></section>`}`;
+}
+async function saveLabourer(f) {
+  const id = f.dataset.id, name = f.elements.name.value.trim(), salary = C.parseAmount(f.elements.salary.value);
+  if (!name) { toast('Type the labourer\'s name.'); return f.elements.name.focus(); }
+  if (!salary) { toast('Enter a fixed salary above zero.'); return f.elements.salary.focus(); }
+  if (labourers().some((l) => l.id !== id && l.name.toLowerCase() === name.toLowerCase())) return toast(`${name} is already in the list.`);
+  try {
+    await busy($('button', f), async () => {
+      const saved = id ? await store.updateLabourer(id, name, salary) : await store.addLabourer(name, salary);
+      S.labourers = S.labourers.filter((l) => l.id !== saved.id).concat(saved);
+      redraw(id ? '' : '.newlab input'); toast(id ? 'Changes saved' : `${name} added`);
+    });
+  } catch (x) { toast(x?.code === 'duplicate' ? `${name} is already in the list.` : explain(x)); }
+}
+
 async function saveBill(f) {
   const fail = failer(f), id = f.dataset.id;
   const bill = { bill_no: f.bill_no.value.trim(), bill_date: f.bill_date.value, customer: f.customer.value.trim(), note: f.note.value.trim() };
@@ -196,8 +270,10 @@ async function saveBill(f) {
     const amount = C.parseAmount(amt.value);
     if (!amount) return fail(blank ? 'Enter an amount for this line, or remove it.' : 'Enter an amount above zero, with up to two decimals.', amt);
     if (!value) return fail(named ? 'Type a name for the new category.' : 'Choose a category for this amount.', cat);
+    if (named && value.toLowerCase() === 'labour') return fail('Use the Labour part below for labour.', cat);
     lines.push({ kind: row.dataset.kind, amount, id: named ? '' : value, name: named ? value : '' });
   }
+  if (!id) for (const l of pickedLabour(f)) lines.push({ kind: 'expense', amount: Number(l.salary), id: '', name: 'Labour', who: l });
   saving = true;
   await busy($('.dfoot .primary', f), async () => {
     try {
@@ -205,7 +281,7 @@ async function saveBill(f) {
       const cat = (l) => S.cats.find((c) => (l.id ? c.id === l.id : c.kind === l.kind && c.name.toLowerCase() === l.name.toLowerCase()));
       const missing = lines.filter((l) => l.name && !cat(l) && lines.find((x) => x.kind === l.kind && x.name.toLowerCase() === l.name.toLowerCase()) === l);
       if (missing.length) { await store.addCategories(missing.map((l) => ({ kind: l.kind, name: l.name }))); S.cats = await store.categories(); }
-      const saved = await store.addBill(bill, lines.map((l) => ({ kind: l.kind, amount: l.amount, gst: 0, occurred_on: bill.bill_date, category_id: cat(l)?.id ?? null, party: l.kind === 'income' ? bill.customer : '', note: '', method: 'UPI', paid: l.kind === 'income' ? f.received.checked : f.settled.checked })));
+      const saved = await store.addBill(bill, lines.map((l) => ({ kind: l.kind, amount: l.amount, gst: 0, occurred_on: bill.bill_date, category_id: cat(l)?.id ?? null, labourer_id: l.who?.id ?? null, party: l.who?.name ?? (l.kind === 'income' ? bill.customer : ''), note: '', method: 'UPI', paid: l.who ? f.labourpaid.checked : l.kind === 'income' ? f.received.checked : f.settled.checked })));
       S.bills.push(saved.bill); S.entries.push(...saved.entries); sortEntries(); S.billQ = '';
       dlg.close(); location.hash = `bills/${saved.bill.id}`; toast(`Bill ${saved.bill.bill_no} saved`);
     } catch (x) { fail(x?.code === 'duplicate' ? `Bill ${bill.bill_no} already exists. Use another number.` : explain(x)); }
@@ -236,7 +312,7 @@ const categories = () => `<div class="head"><h1>Categories</h1></div><div class=
 function render() {
   const root = $('#root');
   root.className = 'app';
-  const view = { overview, bills: billsView, entries: entriesView, report, categories }[S.tab];
+  const view = { overview, bills: billsView, labour: labourView, entries: entriesView, report, categories }[S.tab];
   root.innerHTML = shell(S.error ? `<section class="empty"><h1>Your entries did not load</h1><p role="alert">${esc(S.error)}</p><button class="primary" data-act="reload">Try again</button></section>` : S.entries ? view() : skeleton);
   drawChart();
 }
@@ -266,7 +342,7 @@ function openEntry(e, preset) {
   editing = e?.id ?? null;
   const v = e ?? { kind: 'income', amount: '', gst: 0, occurred_on: today(), category_id: null, party: '', note: '', method: 'UPI', paid: true, ...preset };
   dlg.innerHTML = `<form id="entry-form" novalidate><div class="dhead"><h2 id="entry-title">${e ? 'Edit entry' : 'Add entry'}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
-  <div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend>${[['income', 'Income'], ['expense', 'Expense']].map(([k, n]) => `<label><input type="radio" name="kind" value="${k}" ${v.kind === k ? 'checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>
+  <div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend>${[['income', 'Income'], ['expense', 'Expense']].map(([k, n]) => `<label><input type="radio" name="kind" value="${k}" ${v.kind === k ? 'checked' : v.labourer_id ? 'disabled' : ''}><span>${n}</span></label>`).join('')}</fieldset>
   <label class="full">Amount in rupees<input class="money" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(v.amount)}"></label>
   <label>Date<input name="occurred_on" type="date" required value="${esc(v.occurred_on)}"></label>
   <label>Category<select name="category_id"></select></label>
@@ -324,6 +400,13 @@ const acts = {
   'new-bill': () => openBill(),
   'add-line': (b) => { b.parentElement.insertAdjacentHTML('beforebegin', lineRow(b.dataset.kind)); $('select', b.parentElement.previousElementSibling).focus(); },
   'drop-line': (b) => { const box = b.closest('.lines'); b.closest('.line').remove(); billSum(); $('[data-act=add-line]', box).focus(); },
+  'add-labour': openLabour,
+  'drop-labourer': async (b) => {
+    if (!armed(b, 'Remove?')) return;
+    const { id, deleted } = await busy(b, () => store.removeLabourer(b.dataset.id));
+    S.labourers = deleted ? S.labourers.filter((l) => l.id !== id) : S.labourers.map((l) => (l.id === id ? { ...l, active: false } : l));
+    render(); toast(deleted ? 'Labourer removed' : 'Labourer removed. Past payments are kept.');
+  },
   'edit-bill': () => openBill(billOf(S.bill)),
   'bill-entry': (b) => { const x = billOf(S.bill); if (x) openEntry(null, { bill_id: x.id, kind: b.dataset.kind, party: b.dataset.kind === 'income' ? x.customer : '' }); },
   'delete-bill': async (b) => {
@@ -365,6 +448,8 @@ document.addEventListener('input', (ev) => { if (ev.target.id === 'q') { S.filte
 document.addEventListener('change', (ev) => {
   const t = ev.target;
   if (t.name === 'kind') syncKind();
+  if (t.name === 'lab') { if (t.form.id === 'bill-form') { billSum(); pickLabel(t.form); } else labourSum(); }
+  if (t.name === 'day') labourDay();
   if (t.name === 'cat') {
     delete t.closest('.line').dataset.auto;
     if (t.value === '+' && t.tagName === 'SELECT') { t.outerHTML = `<input name="cat" maxlength="60" autocomplete="off" placeholder="New category name" aria-label="New category name">`; $('.line input[name=cat]:placeholder-shown', dlg)?.focus(); }
@@ -377,6 +462,8 @@ document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target;
   if (f.id === 'bill-form') { if (!saving) saveBill(f); return; }
+  if (f.id === 'labour-form') { if (!saving) saveLabour(f); return; }
+  if (f.dataset.form === 'labourer') { saveLabourer(f); return; }
   if (f.id === 'entry-form') { if (!saving) saveEntry(f); return; }
   const name = f.elements.name.value.trim(), kind = f.dataset.kind ?? S.cats.find((c) => c.id === f.dataset.id)?.kind;
   if (!name) return toast('Type a category name first.');

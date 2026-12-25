@@ -21,7 +21,13 @@ const bill = (bill_no, customer, day, sale, costs, paid = true) => { const b = {
 const ym0 = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 bill('101', 'Kumar Stores', `${ym0}-03`, 50000, [['Purchases', 30000], ['Transport', 2500.5], ['Labour', 4000]]);
 bill('102', 'Anbu Hardware', `${ym0}-10`, 18000, [['Purchases', 19500]], false);
+const people = [['Mani', 800], ['Ravi', 700.5], ['Selvi Annamalai Perumal', 650]].map(([name, salary]) => ({ id: id(), name, salary: salary.toFixed(2), active: true }));
 export const store = {
+  labourers: async () => { await sleep(); return structuredClone(people); },
+  addLabourer: async (name, salary) => { await sleep(); const r = { id: id(), name, salary: salary.toFixed(2), active: true }; people.push(r); return structuredClone(r); },
+  updateLabourer: async (i, name, salary) => { await sleep(); return structuredClone(Object.assign(people.find((x) => x.id === i), { name, salary: salary.toFixed(2) })); },
+  removeLabourer: async (i) => { await sleep(); const used = entries.some((e) => e.labourer_id === i); if (used) people.find((x) => x.id === i).active = false; else people.splice(people.findIndex((x) => x.id === i), 1); return { id: i, deleted: !used }; },
+  addToBill: async (i, list) => { await sleep(); const es = list.map((e) => ({ id: id(), created_at: new Date().toISOString(), bill_id: i, ...e })); entries.push(...es); return structuredClone(es); },
   bills: async () => { await sleep(); return sessionStorage.mockEmpty ? [] : structuredClone(bills); },
   addBill: async (b, list) => { await sleep(); if (window.failSave) throw new Error('Failed to fetch'); const r = { id: id(), created_at: new Date().toISOString(), ...b }; bills.push(r); const es = list.map((e) => ({ id: id(), created_at: r.created_at, bill_id: r.id, ...e })); entries.push(...es); return structuredClone({ bill: r, entries: es }); },
   updateBill: async (i, b) => { await sleep(); return structuredClone(Object.assign(bills.find((x) => x.id === i), b)); },
