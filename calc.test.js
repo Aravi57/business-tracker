@@ -67,3 +67,13 @@ test('advances add up to what each labourer still owes', () => {
   assert.deepEqual(c.advanceTotals([a('1', 'given', '500.00'), a('2', 'given', 2000), a('1', 'returned', 200.5), a('1', 'given', 100)]), [{ id: '2', given: 200000, returned: 0, left: 200000 }, { id: '1', given: 60000, returned: 20050, left: 39950 }]);
   assert.deepEqual(c.advanceTotals([]), []);
 });
+test('stock adds up in thousandths', () => {
+  const m = (product_id, qty) => ({ product_id, qty });
+  const t = c.stockTotals([m('a', '10.000'), m('a', '-0.100'), m('a', '-0.200'), m('b', 1), m('a', '0.3')]);
+  assert.deepEqual(t.get('a'), { added: 10300, used: 300, left: 10000 }); assert.equal(t.get('b').left, 1000); assert.equal(c.stockTotals([]).size, 0);
+  for (const [s, n] of [['1,250.5', 1250.5], ['.125', 0.125], ['3', 3], ['0', null], ['-1', null], ['1.2345', null], ['', null], ['x', null], ['1e3', null], ['1000000000', null]]) assert.equal(c.parseQty(s), n, s);
+});
+test('office entries are the ones without a bill', () => {
+  const e = (bill_id, kind, amount, gst = 0) => ({ bill_id, kind, amount, gst, paid: true }), list = [e('1', 'income', 100, 18), e('1', 'expense', 40), e(null, 'expense', 25.5), e(null, 'income', 10)];
+  const s = c.splitOffice(list); assert.equal(s.bills.profit, 4200); assert.equal(s.office.profit, -1550); assert.equal(s.bills.profit + s.office.profit, c.totals(list).profit);
+});

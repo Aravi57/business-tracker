@@ -19,7 +19,8 @@ test('browsers on other sites are refused', async () => {
 });
 test('malformed and oversized requests are refused', async () => {
   for (const b of ['', 'null', '[]', '{"op":"toString"}', '{"op":"addEntry"}']) assert.equal((await raw('POST', SITE, b)).status, 400, b);
-  assert.equal((await raw('POST', SITE, 'x'.repeat(100001))).status, 413);
+  assert.equal((await raw('POST', SITE, 'x'.repeat(8000001))).status, 413);
+  assert.equal((await raw('POST', SITE, JSON.stringify({ op: 'entries', args: 'x'.repeat(100001) }))).status, 413);
   assert.equal((await raw('GET', SITE)).status, 403);
 });
 test('entries and categories work end to end', async () => {
@@ -122,4 +123,33 @@ test('advances to labourers: lent, returned, and never more than owed', async ()
   assert.equal((await mine('deleteAdvance', { id: back.id })).status, 200); assert.equal((await mine('deleteAdvance', { id: g.id })).status, 200);
   assert.equal((await mine('advances')).data.length, 0); assert.equal((await mine('entries')).data.length, 0); // never an expense
   assert.equal((await mine('removeLabourer', { id: who.id })).data.deleted, true);
+});
+test('stock goes down on a bill, never below zero, and comes back', async () => {
+  const day = '2026-12-25', { product, moves } = (await mine('addProduct', { name: 'Cement', unit: 'bag', qty: 10, on_date: day })).data; assert.equal(moves[0].qty, '10.000');
+  assert.equal((await mine('addProduct', { name: 'cement', unit: '', qty: 0, on_date: day })).status, 409);
+  const left = async () => (await mine('moves')).data.filter((m) => m.product_id === product.id).reduce((s, m) => s + Number(m.qty), 0);
+  const bill = (bill_no, qty) => mine('addBill', { bill: { bill_no, bill_date: day, customer: '', note: '' }, entries: [{ ...base, amount: 50, gst: 0, pay: 50 }], products: qty.map((q) => ({ product_id: product.id, qty: q })) });
+  const b = (await bill('S1', [2.5, 4])).data; assert.equal(b.moves.length, 2); assert.equal(await left(), 3.5);
+  const over = await bill('S2', [2, 2]); assert.deepEqual([over.status, over.error.code], [409, 'stock']);
+  assert.ok(!(await mine('bills')).data.some((x) => x.bill_no === 'S2')); // the whole bill is refused
+  for (const q of [0, -1, 'x']) assert.equal((await bill('S3', [q])).status, 400);
+  assert.equal((await mine('addMove', { product_id: product.id, bill_id: b.bill.id, qty: 1, on_date: day })).status, 400);
+  assert.equal((await mine('addMove', { product_id: product.id, qty: -3.501, on_date: day })).error.code, 'stock');
+  assert.equal((await mine('deleteMove', { id: moves[0].id })).error.code, 'stock'); // already used
+  assert.equal((await mine('removeProduct', { id: product.id })).data.deleted, false);
+  await mine('deleteBill', { id: b.bill.id }); assert.equal(await left(), 10);
+  await mine('deleteMove', { id: moves[0].id }); assert.equal((await mine('removeProduct', { id: product.id })).data.deleted, true);
+});
+test('a backup restores everything exactly, and a bad file changes nothing', async () => {
+  const day = '2026-12-25', cat = (await mine('addCategories', { list: [{ kind: 'income', name: 'Backup', gst_rate: 18 }] })).data[0], who = (await mine('addLabourer', { name: 'Backup', salary: 700.5 })).data;
+  const { product } = (await mine('addProduct', { name: 'Sand', unit: 'kg', qty: 9.125, on_date: day })).data;
+  await mine('addAdvance', { labourer_id: who.id, kind: 'given', amount: 99.99, on_date: day, note: "O'Neil \"x\"" });
+  await mine('addBill', { bill: { bill_no: 'B1', bill_date: day, customer: 'அன்பு', note: '' }, entries: [{ ...base, amount: 1234.56, gst: 10.01, category_id: cat.id, pay: 34.56 }, { ...base, kind: 'expense', gst: 0, amount: 700.5, labourer_id: who.id }], products: [{ product_id: product.id, qty: 1.125 }] });
+  const all = async () => { const f = (await mine('backup')).data; delete f.made_at; for (const k of Object.keys(f)) if (Array.isArray(f[k])) f[k].sort((a, b) => (a.id < b.id ? -1 : 1)); return f; };
+  const file = JSON.parse(JSON.stringify((await mine('backup')).data)), before = await all(); assert.ok(['categories', 'labourers', 'products', 'bills', 'entries', 'payments', 'advances', 'stock_moves'].every((t) => before[t].length));
+  const broken = structuredClone(file); broken.entries[0].amount = -1;
+  for (const bad of [null, {}, { ...file, app: 'x' }, { ...file, version: 2 }, { ...file, bills: null }, broken, { ...file, categories: [] }]) assert.equal((await mine('restore', { file: bad })).status, 400);
+  assert.deepEqual(await all(), before);
+  await mine('deleteBill', { id: file.bills.find((b) => b.bill_no === 'B1').id }); await mine('addProduct', { name: 'Extra', unit: '', qty: 1, on_date: day });
+  assert.equal((await mine('restore', { file })).data.bills, file.bills.length); assert.deepEqual(await all(), before);
 });

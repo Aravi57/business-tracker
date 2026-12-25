@@ -111,3 +111,18 @@ export function advanceTotals(list) {
     return { id, given, returned, left: given - returned };
   }).sort((a, b) => b.left - a.left);
 }
+
+// Stock is counted in whole thousandths, so 2.5 bags adds up exactly.
+export const milli = (v) => Math.round(Number(v) * 1000);
+export function parseQty(s) {
+  const t = String(s).replace(/[,\s]/g, ''), n = Number(t);
+  return /^(\d+(\.\d{0,3})?|\.\d{1,3})$/.test(t) && n > 0 && n < 1e9 ? n : null;
+}
+// Added, used and left for each product id.
+export function stockTotals(moves) {
+  const m = new Map();
+  for (const x of moves) { const t = m.get(x.product_id) ?? { added: 0, used: 0, left: 0 }, q = milli(x.qty); t[q > 0 ? 'added' : 'used'] += Math.abs(q); t.left += q; m.set(x.product_id, t); }
+  return m;
+}
+// Entries on a bill, and office entries that have none.
+export const splitOffice = (entries) => ({ bills: totals(entries.filter((e) => e.bill_id)), office: totals(entries.filter((e) => !e.bill_id)) });

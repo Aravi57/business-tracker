@@ -27,5 +27,8 @@ npm run deploy:server  # publishes the server part to Neon; run after changes in
 - Labourers (`bt_labourers`) have a fixed salary per bill. Each one ticked on a bill becomes an expense entry with their `labourer_id`.
 - Part payments are kept by date in `bt_payments`. An entry's balance is its amount less its payments; `paid` means settled in full.
 - Income categories have a GST %. The GST is worked out on the full amount, stored on the entry when saved, and taken off the profit: profit = income - expenses - labour - GST on income.
+- Office entries are entries without a bill.
+- Stock (`bt_products`, `bt_stock_moves`) counts quantity only and never changes money. The database refuses to go below zero.
+- Settings > Backup downloads every table as one JSON file. Restore replaces everything in one step (`bt_restore`), so add new columns and tables there and in `TABLES`.
 - Advances to labourers (`bt_advances`) are loans: they never count as an expense or change the profit.
 - Profit counts every entry by date, settled or not. The financial year runs April to March.

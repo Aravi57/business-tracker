@@ -1,7 +1,8 @@
 // The whole server: one endpoint. There is no sign-in, so anyone who can open the page can read and
 // change entries. `query(sql, params)` is any Postgres client.
 import { randomUUID } from 'node:crypto';
-const MAX_BODY = 100_000;
+const MAX_BODY = 100_000, MAX_RESTORE = 8_000_000;
+const TABLES = ['categories', 'labourers', 'products', 'bills', 'entries', 'payments', 'advances', 'stock_moves'];
 const ENTRY = 'id, kind, amount::text, gst::text, occurred_on::text, category_id, bill_id, labourer_id, party, note, method, paid, created_at';
 const FIELDS = ['kind', 'amount', 'gst', 'occurred_on', 'category_id', 'bill_id', 'labourer_id', 'party', 'note', 'method', 'paid'];
 const BILL = 'id, bill_no, bill_date::text, customer, note, created_at';
@@ -9,6 +10,8 @@ const CATEGORY = 'id, kind, name, gst_rate::text';
 const ADVANCE = 'id, labourer_id, kind, amount::text, on_date::text, note, created_at';
 const USED = 'exists (select 1 from bt_entries e where e.labourer_id = l.id) or exists (select 1 from bt_advances a where a.labourer_id = l.id)';
 const LEFT = `(select coalesce(sum(case kind when 'given' then amount else -amount end), 0) from bt_advances where labourer_id = `;
+const PRODUCT = 'id, name, unit, active';
+const MOVE = 'id, product_id, bill_id, qty::text, on_date::text, note, created_at';
 const PAYMENT = 'id, batch, entry_id, amount::text, paid_on::text, created_at';
 const LABOURER = 'id, name, salary::text, active';
 const ROW = 'kind text, amount numeric, gst numeric, occurred_on date, category_id uuid, labourer_id uuid, party text, note text, method text, paid boolean';
@@ -26,7 +29,8 @@ export function createApp({ query, origins }) {
     bills: () => rows(`select ${BILL} from bt_bills order by bill_date desc, created_at desc, id`),
     // One statement, so a bill is never saved with only some of its entries.
     // `pay` on an entry is the part already received or paid.
-    addBill: async ({ bill, entries }) => {
+    addBill: async ({ bill, entries, products }) => {
+      if ((products ?? []).some((p) => !(Number(p.qty) > 0))) throw new Fail(400, 'invalid', 'Bad quantity');
       const batch = { income: randomUUID(), expense: randomUUID() };
       const list = (entries ?? []).map((e) => ({ ...e, id: randomUUID(), batch: batch[e.kind], ...(e.pay != null && { paid: Number(e.pay) >= Number(e.amount) }) }));
       if (list.some((e) => Number(e.pay ?? 0) > Number(e.amount))) throw new Fail(400, 'invalid', 'Paid more than the amount');
@@ -40,8 +44,30 @@ export function createApp({ query, origins }) {
         insert into bt_payments (batch, entry_id, amount, paid_on)
         select x.batch, x.id, x.pay, $2::date from jsonb_to_recordset($5::jsonb) as x(id uuid, batch uuid, pay numeric) where x.pay > 0
         returning ${PAYMENT}
-      ) select (select row_to_json(b) from b) as bill, (select coalesce(json_agg(e), '[]') from e) as entries, (select coalesce(json_agg(p), '[]') from p) as payments`,
-      [bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note, JSON.stringify(list)]));
+      ), m as (
+        insert into bt_stock_moves (product_id, bill_id, qty, on_date)
+        select x.product_id, b.id, -x.qty, $2::date from b, jsonb_to_recordset($6::jsonb) as x(product_id uuid, qty numeric)
+        returning ${MOVE}
+      ) select (select coalesce(json_agg(m), '[]') from m) as moves, (select row_to_json(b) from b) as bill, (select coalesce(json_agg(e), '[]') from e) as entries, (select coalesce(json_agg(p), '[]') from p) as payments`,
+      [bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note, JSON.stringify(list), JSON.stringify(products ?? [])]));
+    },
+    products: () => rows(`select ${PRODUCT} from bt_products order by lower(name), id`),
+    moves: () => rows(`select ${MOVE} from bt_stock_moves order by on_date desc, created_at desc, id`),
+    addProduct: async ({ name, unit, qty, on_date }) => one(await rows(`with p as (insert into bt_products (name, unit) values ($1, $2) returning ${PRODUCT}),
+        m as (insert into bt_stock_moves (product_id, qty, on_date, note) select id, $3::numeric, $4::date, 'Opening stock' from p where $3::numeric > 0 returning ${MOVE})
+      select (select row_to_json(p) from p) as product, (select coalesce(json_agg(m), '[]') from m) as moves`, [name, unit ?? '', qty ?? 0, on_date])),
+    updateProduct: async ({ id, name, unit }) => one(await rows(`update bt_products set name = $2, unit = $3 where id = $1 returning ${PRODUCT}`, [id, name, unit ?? ''])),
+    // Bills still need the name, so only a product without any history is really deleted.
+    removeProduct: async ({ id }) => one(await rows(`with gone as (delete from bt_products p where id = $1 and not exists (select 1 from bt_stock_moves m where m.product_id = p.id) returning id),
+        hidden as (update bt_products p set active = false where id = $1 and exists (select 1 from bt_stock_moves m where m.product_id = p.id) returning id)
+      select id, true as deleted from gone union all select id, false from hidden`, [id])),
+    addMove: async ({ product_id, bill_id, qty, on_date, note }) => one(await rows(`insert into bt_stock_moves (product_id, bill_id, qty, on_date, note) values ($1, $2, $3, $4, $5) returning ${MOVE}`, [product_id, bill_id ?? null, qty, on_date, note ?? ''])),
+    deleteMove: async ({ id }) => one(await rows('delete from bt_stock_moves where id = $1 returning id', [id])),
+    backup: async () => one(await rows(`select jsonb_build_object('app', 'business-tracker', 'version', 1, 'made_at', now(), ${TABLES.map((t) => `'${t}', (select coalesce(jsonb_agg(t), '[]') from bt_${t} t)`).join(', ')}) as file`)).file,
+    restore: async ({ file }) => {
+      if (file?.app !== 'business-tracker' || file.version !== 1 || !TABLES.every((t) => Array.isArray(file[t]))) throw new Fail(400, 'invalid', 'Not a backup');
+      await rows('select bt_restore($1::jsonb)', [JSON.stringify(file)]);
+      return Object.fromEntries(TABLES.map((t) => [t, file[t].length]));
     },
     advances: () => rows(`select ${ADVANCE} from bt_advances order by on_date desc, created_at desc, id`),
     // Nobody can return more than they still owe, and an advance that was already returned cannot be removed.
@@ -116,12 +142,14 @@ export function createApp({ query, origins }) {
     try {
       if (!allowed || request.method !== 'POST') throw new Fail(403, 'forbidden', 'Not allowed');
       const text = await request.text();
-      if (text.length > MAX_BODY) throw new Fail(413, 'invalid', 'Too large');
+      if (text.length > MAX_RESTORE) throw new Fail(413, 'invalid', 'Too large');
       let body; try { body = JSON.parse(text); } catch {}
       if (!body || typeof body !== 'object' || !Object.hasOwn(ops, body.op)) throw new Fail(400, 'invalid', 'Bad request');
+      if (text.length > MAX_BODY && body.op !== 'restore') throw new Fail(413, 'invalid', 'Too large');
       return reply(200, { data: await ops[body.op](body.args ?? {}) });
     } catch (e) {
       if (e instanceof Fail) return reply(e.status, { error: { code: e.code, message: e.message } });
+      if (e.code === 'BT001') return reply(409, { error: { code: 'stock', message: 'Not enough stock' } });
       if (e.code === '23505') return reply(409, { error: { code: 'duplicate', message: 'Already exists' } });
       if (/^(22|23)/.test(e.code ?? '')) return reply(400, { error: { code: 'invalid', message: 'Those details are not valid' } });
       console.error(e);

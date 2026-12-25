@@ -78,3 +78,49 @@ create table if not exists bt_advances (
   created_at timestamptz not null default now()
 );
 create index if not exists bt_advances_labourer on bt_advances (labourer_id);
+
+-- Stock. A product's stock is the sum of its moves: plus when added, minus when used on a bill or corrected down.
+create table if not exists bt_products (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (name = btrim(name) and char_length(name) between 1 and 80),
+  unit text not null default '' check (char_length(unit) <= 20),
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists bt_products_name on bt_products (lower(name)) where active;
+create table if not exists bt_stock_moves (
+  id uuid primary key default gen_random_uuid(),
+  product_id uuid not null references bt_products (id),
+  bill_id uuid references bt_bills (id) on delete cascade, -- deleting a bill puts its products back
+  qty numeric(12,3) not null check (qty <> 0 and (bill_id is null or qty < 0)),
+  on_date date not null,
+  note text not null default '' check (char_length(note) <= 200),
+  created_at timestamptz not null default now()
+);
+create index if not exists bt_stock_moves_product on bt_stock_moves (product_id);
+create index if not exists bt_stock_moves_bill on bt_stock_moves (bill_id);
+-- Stock can never go below zero, even when two devices save at once.
+create or replace function bt_check_stock() returns trigger language plpgsql as $$
+declare p uuid := case when tg_op = 'DELETE' then old.product_id else new.product_id end;
+begin
+  perform 1 from bt_products where id = p for update;
+  if (select sum(qty) from bt_stock_moves where product_id = p) < 0 then raise exception 'Not enough stock' using errcode = 'BT001'; end if;
+  return null;
+end $$;
+create or replace trigger bt_stock_moves_check after insert or update or delete on bt_stock_moves for each row execute function bt_check_stock();
+
+-- Replaces everything with a backup made by the app. One call, so it either all works or nothing changes.
+-- When a column is added to a table, fill it in here for backups made before that.
+create or replace function bt_restore(d jsonb) returns void language plpgsql as $$
+begin
+  delete from bt_payments; delete from bt_stock_moves; delete from bt_advances; delete from bt_entries;
+  delete from bt_bills; delete from bt_labourers; delete from bt_products; delete from bt_categories;
+  insert into bt_categories select * from jsonb_populate_recordset(null::bt_categories, d->'categories');
+  insert into bt_labourers select * from jsonb_populate_recordset(null::bt_labourers, d->'labourers');
+  insert into bt_products select * from jsonb_populate_recordset(null::bt_products, d->'products');
+  insert into bt_bills select * from jsonb_populate_recordset(null::bt_bills, d->'bills');
+  insert into bt_entries select * from jsonb_populate_recordset(null::bt_entries, d->'entries');
+  insert into bt_payments select * from jsonb_populate_recordset(null::bt_payments, d->'payments');
+  insert into bt_advances select * from jsonb_populate_recordset(null::bt_advances, d->'advances');
+  insert into bt_stock_moves select * from jsonb_populate_recordset(null::bt_stock_moves, d->'stock_moves');
+end $$;
