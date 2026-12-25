@@ -156,3 +156,5 @@ dialog form{padding:0 1.5rem;display:grid;gap:1.1rem}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .gap{padding-bottom:.9rem}.num-cell{font-variant-numeric:tabular-nums}
+.flat{border-bottom:0}.labour{font-size:.9375rem}.labour tbody th,.labour tbody td{padding-block:.65rem;border-top:1px solid var(--line)}.labour tbody tr:first-child>*{border-top:0}.labour th:first-child{max-width:none;white-space:normal;overflow-wrap:anywhere}.labour tbody th{font-weight:600}.labour th small{display:none;color:var(--soft);font-size:.8125rem;font-weight:400}.labour td:last-child,.labour th:last-child{padding-right:1.25rem}
+@media(max-width:800px){.labour .extra{display:none}.labour th small{display:block}.labour th,.labour td{padding-inline:.4rem}.labour th:first-child{padding-left:1rem;min-width:6.5rem}.labour td:last-child,.labour th:last-child{padding-right:1rem}}

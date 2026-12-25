@@ -309,6 +309,16 @@ async function labourCat() {
 }
 
 // ---------- labour list ----------
+// What each labourer earned, was paid and is still owed in the period. Everyone on the list has a row.
+function labourTable(r) {
+  const idle = labourers().filter((l) => !r.people.some((p) => p.key === l.id)).map((l) => ({ key: l.id, party: l.name, sum: 0, unpaid: 0, days: 0, bills: [] }));
+  const all = [...r.people, ...idle], owing = all.reduce((s, p) => s + p.unpaid, 0), num = (v) => `<td>${v ? money(v) : '<span class="zero">0</span>'}</td>`;
+  if (!all.length) return '';
+  const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  return `<section class="sheet"><h2 class="gap">Paid to each labourer, ${esc(periodLabel())}</h2><div class="scroll flat" tabindex="0" role="region" aria-label="Labour paid table"><table class="labour"><thead><tr><th scope="col">Labourer</th><th scope="col" class="extra">Days worked</th><th scope="col" class="extra">Bills</th><th scope="col">Total</th><th scope="col">Paid</th><th scope="col">To pay</th></tr></thead><tbody>
+  ${all.map((p) => `<tr><th scope="row">${esc(S.labourers.find((l) => l.id === p.key)?.name ?? (p.party || 'Name not given'))}<small>${count(p.days, 'day')}, ${count(p.bills.length, 'bill')}</small></th><td class="extra">${p.days}</td><td class="extra">${p.bills.length}</td>${num(p.sum)}${num(p.sum - p.unpaid)}<td>${p.unpaid ? `<span class="tag">${money(p.unpaid)}</span>` : '<span class="zero">0</span>'}</td></tr>`).join('')}
+  <tr class="sum final"><th scope="row">Total</th><td class="extra"></td><td class="extra"></td>${num(r.total)}${num(r.total - owing)}${num(owing)}</tr></tbody></table></div></section>`;
+}
 function labourView() {
   const r = C.labourReport(inView().filter(isLabour)), who = (p) => esc(S.labourers.find((l) => l.id === p.key)?.name ?? (p.party || 'Name not given'));
   const due = (p) => (p.unpaid ? `<small class="tag">${p.unpaid === p.sum ? 'To pay' : `${money(p.unpaid)} to pay`}</small>` : '');
@@ -317,7 +327,7 @@ function labourView() {
   <section><h2>Labourers and fixed salary</h2><p class="hint">The fixed salary is added each time someone is ticked on a bill. Changing it does not change bills you already saved.</p>
   <ul class="cats people">${labourers().map((l) => `<li><form data-form="labourer" data-id="${esc(l.id)}"><input name="name" maxlength="80" aria-label="Labourer name" value="${esc(l.name)}"><input name="salary" inputmode="decimal" aria-label="Fixed salary of ${esc(l.name)} in rupees" value="${esc(String(l.salary).replace(/\.00$/, ''))}"><button class="quiet save">Save</button></form><button class="quiet" data-act="drop-labourer" data-id="${esc(l.id)}" aria-label="Remove ${esc(l.name)}">Remove</button></li>`).join('')}</ul>
   <form data-form="labourer" class="newcat newlab"><input name="name" maxlength="80" autocomplete="off" aria-label="New labourer name" placeholder="Labourer name"><input name="salary" inputmode="decimal" autocomplete="off" aria-label="Fixed salary in rupees" placeholder="Fixed salary"><button class="primary">Add</button></form></section>
-  <div class="head"><h2>Labour paid</h2>${periodBar()}</div>${r.days.length ? `<section><h2>Total for each labourer</h2><p class="lede">${money(r.total)} for labour in ${esc(periodLabel())}.</p><ul class="list">${r.people.map((p) => line(p, `${p.days} ${p.days === 1 ? 'day' : 'days'}`)).join('')}</ul></section>
+  <div class="head"><h2>Labour paid</h2>${periodBar()}</div>${labourTable(r)}${r.days.length ? `
   <section class="sheet"><h2 class="gap">Day by day</h2>${r.days.map((d) => `<section class="day"><div class="row"><h2>${dayName(d.day)}</h2><b class="num">${money(d.total)}</b></div><ul class="list">${d.people.map((p) => line(p, p.bills.length ? `Bill ${p.bills.map((id) => `<a href="#bills/${esc(id)}">${esc(billNo(id))}</a>`).join(', ')}` : 'No bill')).join('')}</ul></section>`).join('')}</section>`
     : `<section><p class="hint">No labour in ${esc(periodLabel())}. Tick labourers on a bill and they will appear here, day by day.</p></section>`}`;
 }
