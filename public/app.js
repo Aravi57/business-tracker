@@ -49,7 +49,7 @@ function linkPayments() {
   const byId = new Map((S.entries ?? []).map((e) => [e.id, e])); for (const e of byId.values()) e.settled = 0;
   S.payments = S.payments.filter((p) => byId.has(p.entry_id)); for (const p of S.payments) byId.get(p.entry_id).settled += C.paise(p.amount);
 }
-const owed = (e) => { const d = C.due(e), word = e.kind === 'income' ? 'to collect' : 'to pay'; return e.paid ? '' : `<small class="tag">${e.settled ? `${money(d)} ${word}` : word.replace('t', 'T')}</small>`; };
+const owed = (e) => { const d = C.due(e), word = e.kind === 'income' ? 'to receive' : 'to pay'; return e.paid ? '' : `<small class="tag">${e.settled ? `${money(d)} ${word}` : word.replace('t', 'T')}</small>`; };
 const inView = () => S.entries.filter((e) => C.inPeriod(e, S.period));
 const periodLabel = () => S.period.mode === 'month' ? monthName(S.period.month) : `April ${C.fyOf(S.period.month)} to March ${C.fyOf(S.period.month) + 1}`;
 
@@ -105,7 +105,7 @@ const skeleton = '<div class="skel" aria-label="Loading your entries"><i></i><i>
 // Income - expenses - GST = profit, with what is still open under each figure.
 function result(t, label, labour) {
   const cell = (op, name, sum, note) => `<div ${op ? `data-op="${op}"` : ''}><dt>${name}</dt><dd>${money(sum)}</dd>${note ? `<dd class="note">${note}</dd>` : ''}</div>`;
-  return `<section class="result" aria-label="${label}"><dl>${cell('', 'Income', t.income, t.toCollect ? `${money(t.toCollect)} to collect` : '')}
+  return `<section class="result" aria-label="${label}"><dl>${cell('', 'Income', t.income, t.toCollect ? `${money(t.toCollect)} to receive` : '')}
     ${cell('−', 'Expenses', t.expense, [labour && `Includes ${money(labour)} labour`, t.toPay && `${money(t.toPay)} to pay`].filter(Boolean).join('<br>'))}${t.gstIn ? cell('−', 'GST to pay', t.gstIn, '') : ''}
     <div class="net" data-op="="><dt>${t.profit < 0 ? 'Loss' : 'Profit'}</dt><dd class="big ${t.profit < 0 ? 'loss' : ''}">${money(Math.abs(t.profit))}</dd></div></dl></section>`;
 }
@@ -118,7 +118,12 @@ function overview() {
   <section><div class="row"><h2>Income and expenses, ${C.fyLabel(fy)}</h2><div class="legend"><span><i class="dot inc"></i>Income</span><span><i class="dot exp"></i>Expenses</span></div></div><div id="chart"></div><p class="hint">Select a month to open it. The full table is in <a href="#report">Report</a>.</p></section>
   <div class="cols"><section><h2>Where money went</h2>${bars(list, 'expense')}</section><section><h2>Where money came from</h2>${bars(list, 'income')}</section></div>
   <section><div class="row"><h2>Office, ${esc(periodLabel())}</h2><button class="quiet" data-act="add">Add office entry</button></div><p class="lede">${office.income || office.expense ? `${money(office.income)} in and ${money(office.expense)} out without a bill. Included in the result above.` : 'Rent, tea, phone and other income or expenses that belong to no bill.'}</p></section>
-  <section><h2>Not settled yet</h2>${open.length ? `<p class="lede">${money(due.toCollect)} to collect and ${money(due.toPay)} to pay, across all dates.</p>${rows([...open].reverse(), true)}` : '<p class="hint">Everything is settled. Entries you save as unpaid will wait here.</p>'}</section>`}`;
+  ${unsettled(open, 'income', due.toCollect)}${unsettled(open, 'expense', due.toPay)}`}`;
+}
+// Everything still open on one side, oldest first, across all dates.
+function unsettled(open, kind, sum) {
+  const inc = kind === 'income', list = open.filter((e) => e.kind === kind).reverse();
+  return `<section><h2>${inc ? 'To receive' : 'To pay'}${sum ? `<span class="num">${money(sum)}</span>` : ''}</h2>${list.length ? `<p class="hint">${inc ? 'Money others still owe you' : 'Money you still owe'}, oldest first, across all dates.</p>${rows(list, true)}` : `<p class="hint">${inc ? 'Nobody owes you money.' : 'You owe nothing.'}</p>`}</section>`;
 }
 function bars(list, kind) {
   const all = C.byCategory(list, kind);
@@ -173,9 +178,9 @@ function billResults() {
   const list = C.findBills(S.bills, S.billQ), by = C.byBill(S.entries);
   if (!list.length) return `<section class="empty"><h2>No bill matches</h2><p>Check the number, or search by customer name.</p></section>`;
   const owing = list.reduce((s, b) => s + (by.get(b.id)?.toCollect ?? 0), 0);
-  return `<section class="sheet"><p class="lede">${list.length} ${list.length === 1 ? 'bill' : 'bills'}${owing ? `, ${money(owing)} to collect` : ''}.</p>${thead('t-bills', ['Bill', 'Customer', 'Income', 'Expenses', 'GST', 'Profit', 'Balance'])}
+  return `<section class="sheet"><p class="lede">${list.length} ${list.length === 1 ? 'bill' : 'bills'}${owing ? `, ${money(owing)} to receive` : ''}.</p>${thead('t-bills', ['Bill', 'Customer', 'Income', 'Expenses', 'GST', 'Profit', 'Balance'])}
   <ul class="list table t-bills">${list.map((b) => {
-    const t = by.get(b.id) ?? NONE, tag = t.toCollect ? `<small class="tag">${money(t.toCollect)} to collect</small>` : '', num = (p) => `<span class="wide-only r num-cell ${p ? '' : 'zero'}">${money(p)}</span>`;
+    const t = by.get(b.id) ?? NONE, tag = t.toCollect ? `<small class="tag">${money(t.toCollect)} to receive</small>` : '', num = (p) => `<span class="wide-only r num-cell ${p ? '' : 'zero'}">${money(p)}</span>`;
     return `<li><a class="entry" href="#bills/${esc(b.id)}"><span class="what"><b><span class="slim-only">Bill ${esc(b.bill_no)}</span><span class="wide-only">${esc(b.bill_no)}</span></b><small class="slim-only">${esc([b.customer, dayShort(b.bill_date)].filter(Boolean).join(' · '))}</small></span>
     <span class="what wide-only"><span>${esc(b.customer || 'No customer name')}</span><small>${dayShort(b.bill_date)}</small></span>${num(t.income)}${num(t.expense)}${num(t.gstIn)}
     <span class="amt"><b class="${t.profit < 0 ? 'loss' : ''}">${signed(t)}</b><small class="slim-only">${money(t.income)} in, ${money(t.expense)} out${t.gstIn ? `, ${money(t.gstIn)} GST` : ''}</small><span class="slim-only">${tag}</span></span>
@@ -198,14 +203,14 @@ function billView() {
 function history(mine, kind, left) {
   const ids = new Set(mine.map((e) => e.id)), pays = S.payments.filter((p) => ids.has(p.entry_id)); if (!pays.length) return '';
   const total = mine.reduce((s, e) => s + C.paise(e.amount), 0), dated = pays.reduce((s, p) => s + C.paise(p.amount), 0), undated = total - left - dated, inc = kind === 'income';
-  return `<h3>${inc ? 'Payments received' : 'Payments made'}</h3><p class="hint">${money(total - left)} of ${money(total)} ${inc ? 'received' : 'paid'}${left ? `, ${money(left)} ${inc ? 'to collect' : 'to pay'}` : ''}.</p>
+  return `<h3>${inc ? 'Payments received' : 'Payments made'}</h3><p class="hint">${money(total - left)} of ${money(total)} ${inc ? 'received' : 'paid'}${left ? `, ${money(left)} ${inc ? 'to receive' : 'to pay'}` : ''}.</p>
   <ul class="list pays">${[...Map.groupBy(pays, (p) => p.batch)].sort(([, a], [, b]) => a[0].paid_on.localeCompare(b[0].paid_on) || String(a[0].created_at).localeCompare(String(b[0].created_at))).map(([batch, l]) => `<li class="plain"><span>${dayName(l[0].paid_on)}</span><b>${money(l.reduce((s, p) => s + C.paise(p.amount), 0))}</b><button class="quiet" data-act="drop-payment" data-batch="${esc(batch)}" aria-label="Remove payment of ${dayName(l[0].paid_on)}">Remove</button></li>`).join('')}${undated > 0 ? `<li class="plain"><span>Marked as ${inc ? 'received' : 'paid'}, no date</span><b>${money(undated)}</b></li>` : ''}</ul>`;
 }
 const billDue = (kind) => S.entries.filter((e) => e.bill_id === S.bill && e.kind === kind && !isLabour(e)).reduce((s, e) => s + C.due(e), 0);
 function openPayment(kind) {
   const b = billOf(S.bill), left = billDue(kind), inc = kind === 'income';
   dlg.innerHTML = `<form id="payment-form" novalidate data-kind="${kind}"><div class="dhead"><h2 id="entry-title">${inc ? 'Payment received' : 'Payment made'} for bill ${esc(b.bill_no)}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
-  <div class="fields"><p class="hint full">${money(left)} ${inc ? 'to collect' : 'to pay'}. Change the amount if this is only part of it.</p>
+  <div class="fields"><p class="hint full">${money(left)} ${inc ? 'to receive' : 'to pay'}. Change the amount if this is only part of it.</p>
   <label class="full">Amount in rupees<input class="money" name="amount" inputmode="decimal" autocomplete="off" value="${left / 100}"></label><label class="full">Date<input name="day_paid" type="date" value="${today()}"></label></div>
   <p class="err" role="alert"></p><div class="dfoot"><button class="primary">Save payment</button></div></form>`;
   dlg.showModal(); $('[name=amount]', dlg).select();
@@ -217,7 +222,7 @@ async function pay(kind, amount, paid_on) {
 async function savePayment(f) {
   const fail = failer(f), kind = f.dataset.kind, amount = C.parseAmount(f.amount.value), left = billDue(kind);
   if (!amount) return fail('Enter an amount above zero, with up to two decimals.', f.amount);
-  if (C.paise(amount) > left) return fail(`Only ${money(left)} is left ${kind === 'income' ? 'to collect' : 'to pay'}.`, f.amount);
+  if (C.paise(amount) > left) return fail(`Only ${money(left)} is left ${kind === 'income' ? 'to receive' : 'to pay'}.`, f.amount);
   if (!f.day_paid.value) return fail('Choose a date.', f.day_paid);
   saving = true;
   await busy($('.dfoot .primary', f), async () => { try { await pay(kind, amount, f.day_paid.value); dlg.close(); render(); toast('Payment saved'); } catch (x) { fail(explain(x)); } });
@@ -256,7 +261,7 @@ function billSum() {
   for (const [kind, total] of [['income', income], ['expense', expense]]) {
     const el = f.elements[`pay-${kind}`]; if (el.dataset.follow) el.value = total ? total / 100 : '';
     const left = total - C.paise(C.parseAmount(el.value) ?? 0);
-    $('small', el.parentElement).textContent = !total ? '' : left > 0 ? `${money(left)} ${kind === 'income' ? 'to collect' : 'to pay'}` : left ? 'More than the total' : 'Paid in full';
+    $('small', el.parentElement).textContent = !total ? '' : left > 0 ? `${money(left)} ${kind === 'income' ? 'to receive' : 'to pay'}` : left ? 'More than the total' : 'Paid in full';
   }
   const gst = [...f.querySelectorAll('.line[data-kind=income]')].reduce((t, row) => t + C.gstOn(C.paise(C.parseAmount($('[name=amt]', row).value) ?? 0), rateOf($('[name=cat]', row).value)), 0);
   $('.live', f).textContent = `${gst ? `GST to pay ${money(gst)}. ` : ''}${signed({ profit: income - expense - labour - gst })}`;
