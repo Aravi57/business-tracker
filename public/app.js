@@ -323,25 +323,25 @@ async function labourCat() {
 const products = () => S.products.filter((p) => p.active).sort((a, b) => a.name.localeCompare(b.name));
 const productOf = (id) => S.products.find((p) => p.id === id);
 const stockLeft = (id) => C.stockTotals(S.moves).get(id)?.left ?? 0;
-const qtyText = (m, p) => `${(m / 1000).toLocaleString('en-IN', { maximumFractionDigits: 3 })}${p?.unit ? ` ${p.unit}` : ''}`;
+const qtyText = (m) => (m / 1000).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 const byNewest = (a, b) => b.on_date.localeCompare(a.on_date) || String(b.created_at).localeCompare(String(a.created_at));
 function stockView() {
   const by = C.stockTotals(S.moves), list = products(), log = [...S.moves].sort(byNewest);
   return `<div class="head"><h1>Stock</h1>${list.length ? '<button class="primary" data-act="add-product">Add product</button>' : ''}</div>
   ${!list.length ? '<section class="empty"><h2>Add your first product</h2><p>Enter the products you keep and how many you have. When you choose one in a bill, its stock goes down by itself.</p><button class="primary" data-act="add-product">Add product</button></section>' : `
   <section class="sheet"><p class="hint gap">This counts quantity only. When you buy stock, add an office entry and tick Stock purchase. That saves the cost and adds the quantity.</p><div class="scroll flat" tabindex="0" role="region" aria-label="Stock table"><table class="labour"><thead><tr><th scope="col">Product</th><th scope="col" class="extra">Added</th><th scope="col" class="extra">Used</th><th scope="col">In stock</th><th scope="col"><span class="sr">Change</span></th></tr></thead><tbody>
-  ${byCat(list).map((g) => `${g.none && g.list.length === list.length ? '' : `<tr class="group"><th scope="rowgroup" colspan="5">${esc(g.name)}</th></tr>`}${g.list.map((p) => { const t = by.get(p.id) ?? { added: 0, used: 0, left: 0 }; return `<tr><th scope="row"><button class="link" data-act="edit-product" data-id="${esc(p.id)}" aria-label="Edit ${esc(p.name)}">${esc(p.name)}</button></th><td class="extra">${esc(qtyText(t.added, p))}</td><td class="extra">${esc(qtyText(t.used, p))}</td><td>${t.left ? `<b>${esc(qtyText(t.left, p))}</b>` : '<span class="tag">Out of stock</span>'}</td><td><button class="quiet" data-act="change-stock" data-id="${esc(p.id)}" aria-label="Update stock of ${esc(p.name)}">Update</button></td></tr>`; }).join('')}`).join('')}</tbody></table></div></section>`}
+  ${byCat(list).map((g) => `${g.none && g.list.length === list.length ? '' : `<tr class="group"><th scope="rowgroup" colspan="5">${esc(g.name)}</th></tr>`}${g.list.map((p) => { const t = by.get(p.id) ?? { added: 0, used: 0, left: 0 }; return `<tr><th scope="row"><button class="link" data-act="edit-product" data-id="${esc(p.id)}" aria-label="Edit ${esc(p.name)}">${esc(p.name)}</button></th><td class="extra">${esc(qtyText(t.added))}</td><td class="extra">${esc(qtyText(t.used))}</td><td>${t.left ? `<b>${esc(qtyText(t.left))}</b>` : '<span class="tag">Out of stock</span>'}</td><td><button class="quiet" data-act="change-stock" data-id="${esc(p.id)}" aria-label="Update stock of ${esc(p.name)}">Update</button></td></tr>`; }).join('')}`).join('')}</tbody></table></div></section>`}
   ${log.length ? `<section class="sheet"><details class="log" ${S.logOpen ? 'open' : ''}><summary>All stock changes (${log.length})</summary>${moveList(log)}</details></section>` : ''}`;
 }
 // Stock changes, each with a Remove button that undoes it.
-const moveList = (list) => `<ul class="list pays">${list.map((m) => { const p = productOf(m.product_id), q = C.milli(m.qty), name = esc(p?.name ?? 'Product'); return `<li class="plain"><span class="what"><b>${name}</b><small>${esc(dayShort(m.on_date))}${m.bill_id && !S.bill ? ` · <a href="#bills/${esc(m.bill_id)}">Bill ${esc(billNo(m.bill_id))}</a>` : ''}${m.entry_id ? ' · Office purchase' : ''}${m.note ? ` · ${esc(m.note)}` : ''}</small></span><b>${q > 0 ? '+' : '−'}${esc(qtyText(Math.abs(q), p))}</b><button class="quiet" data-act="drop-move" data-id="${esc(m.id)}" aria-label="Remove ${name}, ${dayShort(m.on_date)}">Remove</button></li>`; }).join('')}</ul>`;
+const moveList = (list) => `<ul class="list pays">${list.map((m) => { const p = productOf(m.product_id), q = C.milli(m.qty), name = esc(p?.name ?? 'Product'); return `<li class="plain"><span class="what"><b>${name}</b><small>${esc(dayShort(m.on_date))}${m.bill_id && !S.bill ? ` · <a href="#bills/${esc(m.bill_id)}">Bill ${esc(billNo(m.bill_id))}</a>` : ''}${m.entry_id ? ' · Office purchase' : ''}${m.note ? ` · ${esc(m.note)}` : ''}</small></span><b>${q > 0 ? '+' : '−'}${esc(qtyText(Math.abs(q)))}</b><button class="quiet" data-act="drop-move" data-id="${esc(m.id)}" aria-label="Remove ${name}, ${dayShort(m.on_date)}">Remove</button></li>`; }).join('')}</ul>`;
 function billProducts(b) {
   const mine = S.moves.filter((m) => m.bill_id === b.id).sort(byNewest); if (!mine.length && !products().length) return '';
   return `<section><div class="row"><h2>Products from stock</h2>${products().length ? '<button class="quiet" data-act="bill-product">Add product</button>' : ''}</div>${mine.length ? moveList(mine) : '<p class="hint">No products on this bill yet.</p>'}</section>`;
 }
 // Products under their category, by name, with those that have none last.
 const byCat = (list) => [...Map.groupBy(list, (p) => p.category_id ?? '')].map(([id, l]) => ({ name: catName(id), none: !id, list: l })).sort((a, b) => a.none - b.none || a.name.localeCompare(b.name));
-const productOptions = (chosen) => `<option value="">Choose product</option>${byCat(products()).map((g) => `<optgroup label="${esc(g.name)}">${g.list.map((p) => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(p.name)} (${esc(qtyText(stockLeft(p.id), p))} left)</option>`).join('')}</optgroup>`).join('')}`;
+const productOptions = (chosen) => `<option value="">Choose product</option>${byCat(products()).map((g) => `<optgroup label="${esc(g.name)}">${g.list.map((p) => `<option value="${esc(p.id)}" ${p.id === chosen ? 'selected' : ''}>${esc(p.name)} (${esc(qtyText(stockLeft(p.id)))} left)</option>`).join('')}</optgroup>`).join('')}`;
 const officeOptions = (chosen) => `<option value="">No category</option>${catsOf('office').map((c) => `<option value="${esc(c.id)}" ${c.id === chosen ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="+">New category…</option>`;
 // The id from a category box, which is a text box once "New category" is chosen. Makes the category if it is new.
 async function officeId(el) {
@@ -351,7 +351,7 @@ async function officeId(el) {
   return find() ?? null;
 }
 // One product bought with an office entry: one you already keep, or a new one.
-const buyRow = () => { const none = !products().length; return `<div class="pline"><select name="prod" aria-label="Product">${productOptions()}<option value="+" ${none ? 'selected' : ''}>New product…</option></select><input name="qty" inputmode="decimal" autocomplete="off" placeholder="Quantity" aria-label="Quantity bought"><button type="button" class="icon" data-act="drop-prod" aria-label="Remove this product">${icon('close')}</button><input name="newname" maxlength="80" autocomplete="off" placeholder="Product name" aria-label="New product name" ${none ? '' : 'hidden'}><input name="newunit" maxlength="20" autocomplete="off" placeholder="Unit: kg, bag" aria-label="Unit of the new product" ${none ? '' : 'hidden'}></div>`; };
+const buyRow = () => { const none = !products().length; return `<div class="pline"><select name="prod" aria-label="Product">${productOptions()}<option value="+" ${none ? 'selected' : ''}>New product…</option></select><input name="qty" inputmode="decimal" autocomplete="off" placeholder="Quantity" aria-label="Quantity bought"><button type="button" class="icon" data-act="drop-prod" aria-label="Remove this product">${icon('close')}</button><input name="newname" maxlength="80" autocomplete="off" placeholder="Product name" aria-label="New product name" ${none ? '' : 'hidden'}></div>`; };
 function pickedBuys(f, fail) {
   const out = [], names = new Set(products().map((p) => p.name.toLowerCase()));
   for (const row of f.querySelectorAll('.pline')) {
@@ -360,7 +360,7 @@ function pickedBuys(f, fail) {
     if (sel.value === '+' && !name) { fail('Type the name of the new product.', nm); return null; }
     if (sel.value === '+' && names.has(name.toLowerCase())) { fail(`${name} is already in your stock. Choose it from the list.`, nm); return null; }
     if (!qty) { fail('Enter the quantity you bought, with up to three decimals.', box); return null; }
-    if (sel.value === '+') { names.add(name.toLowerCase()); out.push({ name, unit: $('[name=newunit]', row).value.trim(), qty }); } else out.push({ product_id: sel.value, qty });
+    if (sel.value === '+') { names.add(name.toLowerCase()); out.push({ name, qty }); } else out.push({ product_id: sel.value, qty });
   }
   if (!out.length) { fail('Add the product you bought, or untick Stock purchase.'); return null; }
   return out;
@@ -375,7 +375,7 @@ function pickedProducts(f, fail) {
     if (!p) { fail('Choose a product for this quantity.', sel); return null; }
     if (!qty) { fail('Enter a quantity above zero, with up to three decimals.', box); return null; }
     const total = (sum.get(p.id) ?? 0) + C.milli(qty), left = stockLeft(p.id); sum.set(p.id, total);
-    if (total > left) { fail(left ? `Only ${qtyText(left, p)} of ${p.name} left in stock.` : `${p.name} is out of stock.`, box); return null; }
+    if (total > left) { fail(left ? `Only ${qtyText(left)} of ${p.name} left in stock.` : `${p.name} is out of stock.`, box); return null; }
     out.push({ product_id: p.id, qty });
   }
   return out;
@@ -389,34 +389,34 @@ async function refreshStock(f) {
 const formHead = (title) => `<div class="dhead"><h2 id="entry-title">${title}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>`;
 function openProduct(p) {
   dlg.innerHTML = `<form id="product-form" novalidate data-id="${esc(p?.id ?? '')}">${formHead(p ? 'Edit product' : 'Add product')}<div class="fields"><label class="full">Product name<input name="name" maxlength="80" autocomplete="off" value="${esc(p?.name)}"></label><label class="full">Category<select name="category_id">${officeOptions(p?.category_id)}</select></label>
-  <label ${p ? 'class="full"' : ''}>Unit (optional)<input name="unit" maxlength="20" autocomplete="off" placeholder="kg, bag, piece" value="${esc(p?.unit)}"></label>${p ? '' : '<label>Quantity you have now<input name="qty" inputmode="decimal" autocomplete="off" placeholder="0"></label>'}</div>
+  ${p ? '' : '<label class="full">Quantity you have now<input name="qty" inputmode="decimal" autocomplete="off" placeholder="0"></label>'}</div>
   <p class="err" role="alert"></p><div class="dfoot">${p ? `<button type="button" class="quiet danger" data-act="drop-product" data-id="${esc(p.id)}">Remove</button>` : ''}<button class="primary">${p ? 'Save changes' : 'Add product'}</button></div></form>`;
   dlg.showModal(); $('[name=name]', dlg).focus();
 }
 async function saveProduct(f) {
-  const fail = failer(f), id = f.dataset.id, name = f.elements.name.value.trim(), unit = f.unit.value.trim(), typed = f.qty?.value.trim(), qty = typed && Number(typed) !== 0 ? C.parseQty(typed) : 0;
+  const fail = failer(f), id = f.dataset.id, name = f.elements.name.value.trim(), typed = f.qty?.value.trim(), qty = typed && Number(typed) !== 0 ? C.parseQty(typed) : 0;
   if (!name) return fail('Type the product name.', f.elements.name);
   if (products().some((p) => p.id !== id && p.name.toLowerCase() === name.toLowerCase())) return fail(`${name} is already in your stock.`, f.elements.name);
   if (qty === null) return fail('Enter a plain quantity, with up to three decimals.', f.qty);
   if (f.category_id.tagName === 'INPUT' && !f.category_id.value.trim()) return fail('Type a name for the new category.', f.category_id);
   await submit(f, async () => {
     const category_id = await officeId(f.category_id);
-    if (id) { const saved = await store.updateProduct(id, { name, unit, category_id }); S.products = S.products.map((p) => (p.id === id ? saved : p)); }
-    else { const got = await store.addProduct({ name, unit, category_id, qty, on_date: today() }); S.products.push(got.product); S.moves.push(...got.moves); }
+    if (id) { const saved = await store.updateProduct(id, { name, category_id }); S.products = S.products.map((p) => (p.id === id ? saved : p)); }
+    else { const got = await store.addProduct({ name, category_id, qty, on_date: today() }); S.products.push(got.product); S.moves.push(...got.moves); }
     return id ? 'Changes saved' : `${name} added`;
   }, (x) => (x?.code === 'duplicate' ? `${name} is already in your stock.` : explain(x)));
 }
 function openStock(p) {
   dlg.innerHTML = `<form id="stock-form" novalidate data-id="${esc(p.id)}">${formHead(`Update stock of ${esc(p.name)}`)}<div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend><label><input type="radio" name="way" value="1" checked><span>Add stock</span></label><label><input type="radio" name="way" value="-1"><span>Take out</span></label></fieldset>
-  <p class="hint full">${esc(qtyText(stockLeft(p.id), p))} in stock now. Take out is for damaged, lost or office use. Bills reduce stock by themselves.</p>
-  <label>Quantity${p.unit ? ` in ${esc(p.unit)}` : ''}<input name="qty" inputmode="decimal" autocomplete="off" placeholder="0"></label><label>Date<input name="on_date" type="date" value="${today()}"></label>
+  <p class="hint full">${esc(qtyText(stockLeft(p.id)))} in stock now. Take out is for damaged, lost or office use. Bills reduce stock by themselves.</p>
+  <label>Quantity<input name="qty" inputmode="decimal" autocomplete="off" placeholder="0"></label><label>Date<input name="on_date" type="date" value="${today()}"></label>
   <label class="full">Note (optional)<input name="note" maxlength="200" autocomplete="off"></label></div><p class="err" role="alert"></p><div class="dfoot"><button class="primary">Save</button></div></form>`;
   dlg.showModal(); $('[name=qty]', dlg).focus();
 }
 async function saveStock(f) {
   const fail = failer(f), p = productOf(f.dataset.id), qty = C.parseQty(f.qty.value), way = Number(f.way.value);
   if (!qty) return fail('Enter a quantity above zero, with up to three decimals.', f.qty);
-  if (way < 0 && C.milli(qty) > stockLeft(p.id)) return fail(`Only ${qtyText(stockLeft(p.id), p)} left in stock.`, f.qty);
+  if (way < 0 && C.milli(qty) > stockLeft(p.id)) return fail(`Only ${qtyText(stockLeft(p.id))} left in stock.`, f.qty);
   if (!f.on_date.value) return fail('Choose a date.', f.on_date);
   await submit(f, async () => { S.moves.push(await store.addMove({ product_id: p.id, qty: way * qty, on_date: f.on_date.value, note: f.note.value.trim() })); return 'Stock updated'; });
 }
@@ -669,7 +669,7 @@ function openEntry(e, preset) {
   <label class="full"><span id="party-label"></span><input name="party" maxlength="120" list="parties" autocomplete="off" value="${esc(v.party)}"></label><datalist id="parties"></datalist>
   <label>Payment method<select name="method">${METHODS.map((m) => `<option ${m === v.method ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
   <label>GST in rupees (optional)<input name="gst" inputmode="decimal" autocomplete="off" placeholder="0" ${!e || (Number(v.gst) && C.paise(v.gst) === C.gstOn(C.paise(v.amount), rateOf(v.category_id))) ? 'data-auto="1"' : ''} value="${Number(v.gst) ? esc(v.gst) : ''}"></label><p class="full" id="gst-tip"></p>
-  ${office && !e ? `<div class="full buy" id="buy"><label class="check"><input type="checkbox" name="stock">Stock purchase: add this to my stock</label><fieldset class="lines" hidden><legend>Products bought</legend>${buyRow()}<div class="row"><button type="button" class="quiet" data-act="add-buy">Add another product</button></div></fieldset></div>` : ''}${bought.length ? `<p class="hint full">Added to stock: ${esc(bought.map((m) => `${productOf(m.product_id)?.name ?? 'Product'}, ${qtyText(C.milli(m.qty), productOf(m.product_id))}`).join('; '))}. Deleting this entry takes it out again.</p>` : ''}
+  ${office && !e ? `<div class="full buy" id="buy"><label class="check"><input type="checkbox" name="stock">Stock purchase: add this to my stock</label><fieldset class="lines" hidden><legend>Products bought</legend>${buyRow()}<div class="row"><button type="button" class="quiet" data-act="add-buy">Add another product</button></div></fieldset></div>` : ''}${bought.length ? `<p class="hint full">Added to stock: ${esc(bought.map((m) => `${productOf(m.product_id)?.name ?? 'Product'}, ${qtyText(C.milli(m.qty))}`).join('; '))}. Deleting this entry takes it out again.</p>` : ''}
   <label class="full">Note (optional)<input name="note" maxlength="1000" autocomplete="off" value="${esc(v.note)}"></label>
   ${v.settled ? `<p class="hint full">${money(v.settled)} ${v.kind === 'income' ? 'received' : 'paid'} so far. Add or remove payments on the bill's page.</p>` : `<label class="check full"><input type="checkbox" name="paid" ${v.paid ? 'checked' : ''}><span id="paid-label"></span></label>`}</div>
   <p class="err" role="alert"></p><div class="dfoot">${e ? '<button type="button" class="quiet danger" data-act="delete">Delete</button>' : ''}<button class="primary">${e ? 'Save changes' : 'Add entry'}</button></div></form>`;
@@ -757,7 +757,7 @@ const acts = {
   'add-buy': (b) => { b.parentElement.insertAdjacentHTML('beforebegin', buyRow()); $('select', b.parentElement.previousElementSibling).focus(); },
   'drop-product': async (b) => {
     const p = productOf(b.dataset.id), left = stockLeft(p.id);
-    if (!armed(b, left ? `${qtyText(left, p)} left. Remove?` : 'Remove?')) return;
+    if (!armed(b, left ? `${qtyText(left)} left. Remove?` : 'Remove?')) return;
     saving = true;
     try {
       const { id, deleted } = await busy(b, () => store.removeProduct(p.id));
@@ -851,7 +851,7 @@ document.addEventListener('change', (ev) => {
     if (f.id === 'entry-form') syncGst();
   }
   if (t.name === 'stock') { const box = t.closest('.buy').querySelector('.lines'); box.hidden = !t.checked; if (t.checked && !$('.pline', box)) $('[data-act=add-buy]', box).click(); }
-  if (t.name === 'prod' && t.closest('.buy')) { const row = t.closest('.pline'), fresh = t.value === '+'; for (const n of ['newname', 'newunit']) $(`[name=${n}]`, row).hidden = !fresh; $(fresh ? '[name=newname]' : '[name=qty]', row).focus(); }
+  if (t.name === 'prod' && t.closest('.buy')) { const row = t.closest('.pline'), fresh = t.value === '+'; $('[name=newname]', row).hidden = !fresh; $(fresh ? '[name=newname]' : '[name=qty]', row).focus(); }
   if (t.name === 'cat') {
     delete t.closest('.line').dataset.auto; billSum();
     if (t.value === '+' && t.tagName === 'SELECT') { t.outerHTML = `<input name="cat" maxlength="60" autocomplete="off" placeholder="New category name" aria-label="New category name">`; $('.line input[name=cat]:placeholder-shown', dlg)?.focus(); }

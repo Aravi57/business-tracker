@@ -169,4 +169,5 @@ dialog form{padding:0 1.5rem;display:grid;gap:1.1rem}
 .sheet:has(>.log:first-child){padding-top:0}.sheet>.log:first-child summary{border-top:0}
 [hidden]{display:none!important}.buy{border:1px solid var(--line);border-radius:8px;padding:.25rem .9rem;background:var(--panel)}.buy .lines{padding:.75rem 0 .65rem}.buy .check{font-weight:550}
 .labour .group th:first-child{background:var(--panel);color:var(--soft);font-size:.8125rem;padding-block:.4rem}
-@media(max-width:800px){.pline{grid-template-columns:minmax(0,1fr) 44px}.pline select,.pline [name=newname],.pline [name=newunit]{grid-column:1/-1}.pline+.pline{padding-top:.6rem;border-top:1px solid var(--line)}}
+@media(max-width:800px){.pline{grid-template-columns:minmax(0,1fr) 44px}.pline select,.pline [name=newname]{grid-column:1/-1}.pline+.pline{padding-top:.6rem;border-top:1px solid var(--line)}}
+.pline [name=newname]{grid-column:1/-1}

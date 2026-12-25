@@ -29,7 +29,7 @@ npm run deploy:server  # publishes the server part to Neon; run after changes in
 - Income categories have a GST %. The GST is worked out on the full amount, stored on the entry when saved, and taken off the profit: profit = income - expenses - labour - GST on income.
 - Office entries are entries without a bill. Categories of kind `office` are for them and for products; `bt_check_category` keeps the other kinds apart.
 - `addPurchase` saves an office expense and the stock it bought in one statement. The stock points to the entry (`entry_id`).
-- Stock (`bt_products`, `bt_stock_moves`) counts quantity only and never changes money. The database refuses to go below zero.
+- Stock (`bt_products`, `bt_stock_moves`) counts quantity only and never changes money. The `unit` column is no longer used. The database refuses to go below zero.
 - Settings > Backup downloads every table as one JSON file. Restore replaces everything in one step (`bt_restore`), so add new columns and tables there and in `TABLES`.
 - Advances to labourers (`bt_advances`) are loans: they never count as an expense or change the profit.
 - Profit counts every entry by date, settled or not. The financial year runs April to March.
