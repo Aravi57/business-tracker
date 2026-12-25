@@ -27,6 +27,7 @@ const short = (p) => {
 };
 const at = (iso) => { const [y, m, d = 1] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
 const monthName = (ym, o = { month: 'long', year: 'numeric' }) => at(ym).toLocaleDateString('en-IN', o);
+const dayShort = (iso) => at(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 const dayName = (iso) => at(iso).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 
 // ---------- state ----------
@@ -88,8 +89,9 @@ async function load() {
 
 // ---------- views ----------
 const shell = (body) => `<header class="side"><div class="brand"><img src="icon.svg" alt="" width="30" height="30"><span>Business tracker</span></div>
+  <button class="primary fab" data-act="${S.tab === 'entries' ? 'add' : 'new-bill'}" ${S.entries ? '' : 'disabled'}>${icon('plus')}<span>${S.tab === 'entries' ? 'Add entry' : 'New bill'}</span></button>
   <nav aria-label="Main">${TABS.map(([id, name]) => `<a href="#${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${name}</span></a>`).join('')}</nav></header>
-  <main id="main">${body}</main><button class="primary fab" data-act="${S.tab !== 'bills' ? 'add' : S.bill ? 'bill-entry' : 'new-bill'}" data-kind="expense" ${S.entries ? '' : 'disabled'}>${icon('plus')}<span>${S.tab !== 'bills' ? 'Add entry' : S.bill ? 'Add expense' : 'New bill'}</span></button>`;
+  <main id="main">${body}</main>`;
 
 const periodBar = (yearOnly) => {
   const isMonth = S.period.mode === 'month' && !yearOnly, fy = C.fyOf(S.period.month), unit = isMonth ? 'month' : 'year';
@@ -98,17 +100,19 @@ const periodBar = (yearOnly) => {
 };
 const skeleton = '<div class="skel" aria-label="Loading your entries"><i></i><i></i><i></i></div>';
 
-const gstCell = (t) => (t.gstIn ? `<div><dt>GST to pay</dt><dd>${money(t.gstIn)}</dd></div>` : '');
+// Income - expenses - GST = profit, with what is still open under each figure.
+function result(t, label, labour) {
+  const cell = (op, name, sum, note) => `<div ${op ? `data-op="${op}"` : ''}><dt>${name}</dt><dd>${money(sum)}</dd>${note ? `<dd class="note">${note}</dd>` : ''}</div>`;
+  return `<section class="result" aria-label="${label}"><dl>${cell('', 'Income', t.income, t.toCollect ? `${money(t.toCollect)} to collect` : '')}
+    ${cell('−', 'Expenses', t.expense, [labour && `Includes ${money(labour)} labour`, t.toPay && `${money(t.toPay)} to pay`].filter(Boolean).join('<br>'))}${t.gstIn ? cell('−', 'GST to pay', t.gstIn, '') : ''}
+    <div class="net" data-op="="><dt>${t.profit < 0 ? 'Loss' : 'Profit'}</dt><dd class="big ${t.profit < 0 ? 'loss' : ''}">${money(Math.abs(t.profit))}</dd></div></dl></section>`;
+}
 function overview() {
   const list = inView(), t = C.totals(list), fy = C.fyOf(S.period.month), open = S.entries.filter((e) => !e.paid), due = C.totals(open);
   const none = !S.entries.length;
   return `<div class="head"><h1>Overview</h1>${periodBar()}</div>
   ${none ? `<section class="empty"><h2>Make your first bill</h2><p>Enter an order's income and expenses once. This page will then show your profit, what customers owe you and where the money goes.</p><button class="primary" data-act="new-bill">New bill</button></section>` : `
-  <section class="result" aria-label="Result for ${esc(periodLabel())}">
-    <div><h2>${t.profit < 0 ? 'Loss' : 'Profit'}</h2><p class="big">${money(Math.abs(t.profit))}</p></div>
-    <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div>${gstCell(t)}</dl>
-    <p class="hint">Includes entries that are not settled yet.${t.gstIn ? ' GST on income is taken off the profit.' : ''}</p>
-  </section>
+  ${result(t, `Result for ${esc(periodLabel())}`, C.totals(list.filter(isLabour)).expense)}
   <section><div class="row"><h2>Income and expenses, ${C.fyLabel(fy)}</h2><div class="legend"><span><i class="dot inc"></i>Income</span><span><i class="dot exp"></i>Expenses</span></div></div><div id="chart"></div><p class="hint">Select a month to open it. The full table is in <a href="#report">Report</a>.</p></section>
   <div class="cols"><section><h2>Where money went</h2>${bars(list, 'expense')}</section><section><h2>Where money came from</h2>${bars(list, 'income')}</section></div>
   <section><h2>Not settled yet</h2>${open.length ? `<p class="lede">${money(due.toCollect)} to collect and ${money(due.toPay)} to pay, across all dates.</p>${rows([...open].reverse(), true)}` : '<p class="hint">Everything is settled. Entries you save as unpaid will wait here.</p>'}</section>`}`;
@@ -116,13 +120,23 @@ function overview() {
 function bars(list, kind) {
   const all = C.byCategory(list, kind);
   if (!all.length) return `<p class="hint">No ${kind === 'income' ? 'income' : 'expenses'} in ${esc(periodLabel())}.</p>`;
-  return `<ul class="bars">${all.map(({ id, sum }) => `<li><span>${esc(catName(id))}</span><b>${money(sum)}</b><svg width="100%" height="10" aria-hidden="true"><rect class="${kind === 'income' ? 'inc' : 'exp'}" width="${Math.max(0.5, (sum / all[0].sum) * 100)}%" height="10" rx="4"/></svg></li>`).join('')}</ul>`;
+  return `<ul class="bars">${all.map(({ id, sum }) => `<li><span>${esc(catName(id))}</span><b>${money(sum)}</b><svg width="100%" height="6" aria-hidden="true"><rect class="${kind === 'income' ? 'inc' : 'exp'}" width="${Math.max(0.5, (sum / all[0].sum) * 100)}%" height="6" rx="3"/></svg></li>`).join('')}</ul>`;
 }
 
-const rows = (list, settle) => `<ul class="list">${list.map((e) => `<li><button class="entry" data-act="edit" data-id="${esc(e.id)}">
-  <span class="what"><b>${esc(e.party || catName(e.category_id))}</b><small>${esc([settle ? dayName(e.occurred_on) : '', S.bill || !e.bill_id ? '' : `Bill ${billNo(e.bill_id)}`, e.party ? catName(e.category_id) : '', Number(e.gst) ? `GST ${money(C.paise(e.gst))}` : '', e.method, e.note].filter(Boolean).join(' · '))}</small></span>
-  <span class="amt"><b><span class="sr">${e.kind === 'income' ? 'Income' : 'Expense'} </span>${e.kind === 'income' ? '+' : '−'}${money(C.paise(e.amount))}</b>${owed(e)}</span></button>
-  ${settle && !e.paid ? `<button class="quiet" data-act="settle" data-id="${esc(e.id)}">${e.kind === 'income' ? 'Mark received' : 'Mark paid'}</button>` : ''}</li>`).join('')}</ul>`;
+// Column titles for a table of rows. Hidden on a phone, where each row becomes two lines.
+const thead = (cls, names, acts) => `<div class="thead ${cls} ${acts ? 'acts' : ''}" aria-hidden="true">${names.map((n) => `<span ${/Amount|Balance|Income|Expenses|GST|Profit/.test(n) ? 'class="r"' : ''}>${n}</span>`).join('')}</div>`;
+const DAY_COLS = ['Category', 'Customer or supplier', 'Bill', 'Method', 'Amount', 'Balance'];
+function rows(list, settle) {
+  const cls = !settle ? 't-day' : S.bill ? 't-bill' : 't-open', acts = settle && list.some((e) => !e.paid), cell = (v) => `<span class="wide-only">${esc(v)}</span>`;
+  const head = !settle ? '' : thead(cls, S.bill ? ['Date', 'Category', 'Customer or supplier', 'Method', 'Amount', 'Balance'] : ['Date', 'Category', 'Customer or supplier', 'Bill', 'Amount', 'Balance'], acts);
+  return `${head}<ul class="list table ${cls}">${list.map((e) => {
+    const inc = e.kind === 'income', cat = catName(e.category_id), gst = Number(e.gst) ? `GST ${money(C.paise(e.gst))}` : '', bill = e.bill_id ? billNo(e.bill_id) : '';
+    return `<li><button class="entry" data-act="edit" data-id="${esc(e.id)}">
+  <span class="what slim-only"><b>${esc(e.party || cat)}</b><small>${esc([settle ? dayShort(e.occurred_on) : '', S.bill || !bill ? '' : `Bill ${bill}`, e.party ? cat : '', gst, e.method, e.note].filter(Boolean).join(' · '))}</small></span>
+  ${settle ? cell(dayShort(e.occurred_on)) : ''}${cell(cat)}<span class="what wide-only"><span>${esc(e.party)}</span>${gst || e.note ? `<small>${esc([gst, e.note].filter(Boolean).join(' · '))}</small>` : ''}</span>${S.bill ? '' : cell(bill)}${settle && !S.bill ? '' : cell(e.method)}
+  <span class="amt"><b><span class="sr">${inc ? 'Income' : 'Expense'} </span>${inc ? '+' : '−'}${money(C.paise(e.amount))}</b><span class="slim-only">${owed(e)}</span></span><span class="wide-only r">${owed(e) || `<small>${inc ? 'Received' : 'Paid'}</small>`}</span></button>
+  ${acts ? `<span class="act ${e.paid ? 'wide-only' : ''}">${e.paid ? '' : `<button class="quiet" data-act="settle" data-id="${esc(e.id)}">${inc ? 'Mark received' : 'Mark paid'}</button>`}</span>` : ''}</li>`; }).join('')}</ul>`;
+}
 
 function entriesView() {
   const f = S.filter;
@@ -140,7 +154,7 @@ function results() {
   const list = filtered();
   if (!list.length) return `<section class="empty"><h2>${inView().length ? 'No entries match' : `Nothing in ${esc(periodLabel())}`}</h2><p>${inView().length ? 'Change the search or filters above.' : 'Use the arrows to look at another period, or add an entry.'}</p></section>`;
   const t = C.totals(list), days = Map.groupBy(list, (e) => e.occurred_on);
-  return `<p class="lede">${list.length} ${list.length === 1 ? 'entry' : 'entries'}: ${money(t.income)} in, ${money(t.expense)} out.</p>` + [...days].map(([d, l]) => `<section class="day"><h2>${dayName(d)}</h2>${rows(l)}</section>`).join('');
+  return `<section class="sheet"><p class="lede">${list.length} ${list.length === 1 ? 'entry' : 'entries'}: ${money(t.income)} in, ${money(t.expense)} out.</p>${thead('t-day', DAY_COLS)}${[...days].map(([d, l]) => `<section class="day"><h2>${dayName(d)}</h2>${rows(l)}</section>`).join('')}</section>`;
 }
 
 // ---------- bills ----------
@@ -154,8 +168,14 @@ function billsView() {
 function billResults() {
   const list = C.findBills(S.bills, S.billQ), by = C.byBill(S.entries);
   if (!list.length) return `<section class="empty"><h2>No bill matches</h2><p>Check the number, or search by customer name.</p></section>`;
-  return `<ul class="list">${list.map((b) => { const t = by.get(b.id) ?? NONE; return `<li><a class="entry" href="#bills/${esc(b.id)}"><span class="what"><b>Bill ${esc(b.bill_no)}</b><small>${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</small></span>
-    <span class="amt"><b>${signed(t)}</b><small>${money(t.income)} in, ${money(t.expense)} out${t.gstIn ? `, ${money(t.gstIn)} GST` : ''}</small>${t.toCollect ? `<small class="tag">${money(t.toCollect)} to collect</small>` : ''}</span></a></li>`; }).join('')}</ul>`;
+  const owing = list.reduce((s, b) => s + (by.get(b.id)?.toCollect ?? 0), 0);
+  return `<section class="sheet"><p class="lede">${list.length} ${list.length === 1 ? 'bill' : 'bills'}${owing ? `, ${money(owing)} to collect` : ''}.</p>${thead('t-bills', ['Bill', 'Customer', 'Income', 'Expenses', 'GST', 'Profit', 'Balance'])}
+  <ul class="list table t-bills">${list.map((b) => {
+    const t = by.get(b.id) ?? NONE, tag = t.toCollect ? `<small class="tag">${money(t.toCollect)} to collect</small>` : '', num = (p) => `<span class="wide-only r num-cell ${p ? '' : 'zero'}">${money(p)}</span>`;
+    return `<li><a class="entry" href="#bills/${esc(b.id)}"><span class="what"><b><span class="slim-only">Bill ${esc(b.bill_no)}</span><span class="wide-only">${esc(b.bill_no)}</span></b><small class="slim-only">${esc([b.customer, dayShort(b.bill_date)].filter(Boolean).join(' · '))}</small></span>
+    <span class="what wide-only"><span>${esc(b.customer || 'No customer name')}</span><small>${dayShort(b.bill_date)}</small></span>${num(t.income)}${num(t.expense)}${num(t.gstIn)}
+    <span class="amt"><b class="${t.profit < 0 ? 'loss' : ''}">${signed(t)}</b><small class="slim-only">${money(t.income)} in, ${money(t.expense)} out${t.gstIn ? `, ${money(t.gstIn)} GST` : ''}</small><span class="slim-only">${tag}</span></span>
+    <span class="wide-only r">${tag || (t.income ? '<small>Received</small>' : '')}</span></a></li>`; }).join('')}</ul></section>`;
 }
 function billView() {
   const b = billOf(S.bill);
@@ -164,12 +184,10 @@ function billView() {
   const labour = list.filter(isLabour), paidOut = C.totals(labour).expense;
   const part = (kind, title, none) => {
     const mine = kind === 'labour' ? labour : list.filter((e) => e.kind === kind && !isLabour(e)), left = mine.reduce((s, e) => s + C.due(e), 0);
-    return `<section><div class="row"><h2>${title}</h2><div class="btns">${left && kind !== 'labour' ? `<button class="primary" data-act="add-payment" data-kind="${kind}">Add payment</button>` : ''}<button class="quiet" data-act="${kind === 'labour' ? 'add-labour' : 'bill-entry'}" data-kind="${kind}">Add ${kind}</button></div></div>${mine.length ? rows(mine, true) : `<p class="hint">${none}</p>`}${kind === 'labour' ? '' : history(mine, kind, left)}</section>`;
+    return `<section><div class="row"><h2>${title}${mine.length ? `<span class="num">${money(mine.reduce((s, e) => s + C.paise(e.amount), 0))}</span>` : ''}</h2><div class="btns">${left && kind !== 'labour' ? `<button class="primary" data-act="add-payment" data-kind="${kind}">Add payment</button>` : ''}<button class="quiet" data-act="${kind === 'labour' ? 'add-labour' : 'bill-entry'}" data-kind="${kind}">Add ${kind}</button></div></div>${mine.length ? rows(mine, true) : `<p class="hint">${none}</p>`}${kind === 'labour' ? '' : history(mine, kind, left)}</section>`;
   };
   return `<div class="head"><div><a class="back" href="#bills">All bills</a><h1>Bill ${esc(b.bill_no)}</h1><p class="sub">${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</p>${b.note ? `<p class="sub">${esc(b.note)}</p>` : ''}</div><button class="quiet" data-act="edit-bill">Edit bill</button></div>
-  <section class="result" aria-label="Result for this bill"><div><h2>${t.profit < 0 ? 'Loss' : 'Profit'}</h2><p class="big">${money(Math.abs(t.profit))}</p></div>
-    <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div>${gstCell(t)}</dl>
-    ${paidOut ? `<p class="hint">Expenses include ${money(paidOut)} for labour.</p>` : ''}${t.toCollect || t.toPay ? `<p class="hint">Not settled yet: ${[t.toCollect && `${money(t.toCollect)} to collect`, t.toPay && `${money(t.toPay)} to pay`].filter(Boolean).join(', ')}.</p>` : ''}</section>
+  ${result(t, 'Result for this bill', paidOut)}
   ${part('income', 'Income', 'No income yet.')}${part('expense', 'Expenses', 'No expenses yet.')}${part('labour', 'Labour', 'No labour on this bill yet.')}`;
 }
 // The payments behind a bill's income or expenses, by date. Money ticked as settled on an entry has no payment date.
@@ -299,10 +317,9 @@ function labourView() {
   <section><h2>Labourers and fixed salary</h2><p class="hint">The fixed salary is added each time someone is ticked on a bill. Changing it does not change bills you already saved.</p>
   <ul class="cats people">${labourers().map((l) => `<li><form data-form="labourer" data-id="${esc(l.id)}"><input name="name" maxlength="80" aria-label="Labourer name" value="${esc(l.name)}"><input name="salary" inputmode="decimal" aria-label="Fixed salary of ${esc(l.name)} in rupees" value="${esc(String(l.salary).replace(/\.00$/, ''))}"><button class="quiet save">Save</button></form><button class="quiet" data-act="drop-labourer" data-id="${esc(l.id)}" aria-label="Remove ${esc(l.name)}">Remove</button></li>`).join('')}</ul>
   <form data-form="labourer" class="newcat newlab"><input name="name" maxlength="80" autocomplete="off" aria-label="New labourer name" placeholder="Labourer name"><input name="salary" inputmode="decimal" autocomplete="off" aria-label="Fixed salary in rupees" placeholder="Fixed salary"><button class="primary">Add</button></form></section>
-  <section><div class="row"><h2>Labour paid by day</h2>${periodBar()}</div>${r.days.length ? `<p class="lede">${money(r.total)} for labour in ${esc(periodLabel())}.</p></section>
-  <section><h2>Total for each labourer</h2><ul class="list">${r.people.map((p) => line(p, `${p.days} ${p.days === 1 ? 'day' : 'days'}`)).join('')}</ul></section>
-  ${r.days.map((d) => `<section class="day"><div class="row"><h2>${dayName(d.day)}</h2><b class="num">${money(d.total)}</b></div><ul class="list">${d.people.map((p) => line(p, p.bills.length ? `Bill ${p.bills.map((id) => `<a href="#bills/${esc(id)}">${esc(billNo(id))}</a>`).join(', ')}` : 'No bill')).join('')}</ul></section>`).join('')}`
-    : `<p class="hint">No labour in ${esc(periodLabel())}. Tick labourers on a bill and they will appear here, day by day.</p></section>`}`;
+  <div class="head"><h2>Labour paid</h2>${periodBar()}</div>${r.days.length ? `<section><h2>Total for each labourer</h2><p class="lede">${money(r.total)} for labour in ${esc(periodLabel())}.</p><ul class="list">${r.people.map((p) => line(p, `${p.days} ${p.days === 1 ? 'day' : 'days'}`)).join('')}</ul></section>
+  <section class="sheet"><h2 class="gap">Day by day</h2>${r.days.map((d) => `<section class="day"><div class="row"><h2>${dayName(d.day)}</h2><b class="num">${money(d.total)}</b></div><ul class="list">${d.people.map((p) => line(p, p.bills.length ? `Bill ${p.bills.map((id) => `<a href="#bills/${esc(id)}">${esc(billNo(id))}</a>`).join(', ')}` : 'No bill')).join('')}</ul></section>`).join('')}</section>`
+    : `<section><p class="hint">No labour in ${esc(periodLabel())}. Tick labourers on a bill and they will appear here, day by day.</p></section>`}`;
 }
 async function saveLabourer(f) {
   const id = f.dataset.id, name = f.elements.name.value.trim(), salary = C.parseAmount(f.elements.salary.value);
@@ -375,10 +392,10 @@ function report() {
     const mine = list.filter((e) => e.kind === kind && (e.category_id || '') === id);
     return line(esc(catName(id)), months.map((m) => C.totals(mine.filter((e) => e.occurred_on.startsWith(m)))[kind]), sum);
   }).join('') + line(`Total ${title.toLowerCase()}`, by.map((m) => m[kind]), t[kind], 'sum');
-  return `<div class="head"><h1>Year report</h1>${periodBar(true)}</div>
-  ${list.length ? `<div class="row"><p class="lede">Profit and loss for ${C.fyLabel(fy)}, by month.</p><button class="quiet" data-act="csv-year">Download CSV</button></div>
+  return `<div class="head"><h1>Report</h1>${periodBar(true)}</div>
+  ${list.length ? `<section><div class="row"><h2>Profit and loss by month, ${C.fyLabel(fy)}</h2><button class="quiet" data-act="csv-year">Download CSV</button></div>
   <div class="scroll" tabindex="0" role="region" aria-label="Profit and loss table"><table><thead><tr><th scope="col">Category</th>${months.map((m) => `<th scope="col">${monthName(m, { month: 'short', year: '2-digit' })}</th>`).join('')}<th scope="col">Total</th></tr></thead><tbody>
-  ${block('income', 'Income')}${block('expense', 'Expenses')}${t.gstIn ? line('GST on income', by.map((m) => m.gstIn), t.gstIn, 'sum') : ''}${line('Profit', by.map((m) => m.profit), t.profit, 'sum final')}</tbody></table></div>
+  ${block('income', 'Income')}${block('expense', 'Expenses')}${t.gstIn ? line('GST on income', by.map((m) => m.gstIn), t.gstIn, 'sum') : ''}${line('Profit', by.map((m) => m.profit), t.profit, 'sum final')}</tbody></table></div></section>
   <section><h2>GST</h2><dl class="gst"><div><dt>To pay on income</dt><dd>${money(t.gstIn)}</dd></div><div><dt>Paid on expenses</dt><dd>${money(t.gstOut)}</dd></div><div><dt>Difference</dt><dd>${money(t.gstIn - t.gstOut)}</dd></div></dl><p class="hint">The GST on income is taken off your profit. Check with your accountant before filing.</p>${gstBills(list)}</section>`
   : `<section class="empty"><h2>Nothing in ${C.fyLabel(fy)}</h2><p>Entries dated April ${fy} to March ${fy + 1} will appear here.</p></section>`}`;
 }
@@ -392,7 +409,7 @@ const categories = () => `<div class="head"><h1>Categories</h1></div><div class=
 function render() {
   linkPayments();
   const root = $('#root');
-  root.className = 'app';
+  root.className = `app${['overview', 'entries'].includes(S.tab) || (S.tab === 'bills' && !S.bill) ? ' has-fab' : ''}`; // on a phone
   const view = { overview, bills: billsView, labour: labourView, entries: entriesView, report, categories }[S.tab];
   root.innerHTML = shell(S.error ? `<section class="empty"><h1>Your entries did not load</h1><p role="alert">${esc(S.error)}</p><button class="primary" data-act="reload">Try again</button></section>` : S.entries ? view() : skeleton);
   drawChart();
