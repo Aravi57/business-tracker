@@ -196,6 +196,17 @@ function labourPick(done = new Set()) {
 }
 const pickedLabour = (f) => [...f.querySelectorAll('[name=lab]:checked:not(:disabled)')].map((x) => S.labourers.find((l) => l.id === x.value));
 function pickLabel(f) { const names = pickedLabour(f).map((l) => l.name), el = $('.picked', f); if (el) el.textContent = names.length ? names.join(', ') : 'Choose labourers'; }
+// Salaries may have changed on another device since this page loaded. Returns what changed, after updating the form.
+async function salaryChanges(f) {
+  const old = pickedLabour(f); if (!old.length) return '';
+  S.labourers = await store.labourers();
+  const now = (l) => labourers().find((x) => x.id === l.id), changed = old.filter((l) => now(l)?.salary !== l.salary);
+  if (!changed.length) return '';
+  if (f.id === 'labour-form') labourDay(); else $('.pick', f).outerHTML = labourPick();
+  for (const x of f.querySelectorAll('[name=lab]:not(:disabled)')) x.checked = old.some((l) => l.id === x.value);
+  if (f.id === 'labour-form') labourSum(); else { billSum(); pickLabel(f); }
+  return `${changed.map((l) => (now(l) ? `${l.name}'s salary is now ${money(C.paise(now(l).salary))}.` : `${l.name} was removed from Labour List.`)).join(' ')} Check the total, then save again.`;
+}
 function openLabour() {
   const b = billOf(S.bill);
   dlg.innerHTML = `<form id="labour-form" novalidate><div class="dhead"><h2 id="entry-title">Add labour to bill ${esc(b.bill_no)}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
@@ -216,6 +227,7 @@ async function saveLabour(f) {
   saving = true;
   await busy($('.dfoot .primary', f), async () => {
     try {
+      const news = await salaryChanges(f); if (news) return fail(news);
       const cat = await labourCat();
       S.entries.push(...await store.addToBill(S.bill, who.map((l) => ({ kind: 'expense', amount: Number(l.salary), gst: 0, occurred_on: f.day.value, category_id: cat, labourer_id: l.id, party: l.name, note: '', method: 'UPI', paid: f.labourpaid.checked }))));
       sortEntries(); dlg.close(); render(); toast('Labour added');
@@ -278,6 +290,7 @@ async function saveBill(f) {
   await busy($('.dfoot .primary', f), async () => {
     try {
       if (id) { const saved = await store.updateBill(id, bill); S.bills = S.bills.map((b) => (b.id === id ? saved : b)); dlg.close(); render(); toast('Changes saved'); return; }
+      const news = await salaryChanges(f); if (news) return fail(news);
       const cat = (l) => S.cats.find((c) => (l.id ? c.id === l.id : c.kind === l.kind && c.name.toLowerCase() === l.name.toLowerCase()));
       const missing = lines.filter((l) => l.name && !cat(l) && lines.find((x) => x.kind === l.kind && x.name.toLowerCase() === l.name.toLowerCase()) === l);
       if (missing.length) { await store.addCategories(missing.map((l) => ({ kind: l.kind, name: l.name }))); S.cats = await store.categories(); }
