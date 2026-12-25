@@ -61,8 +61,26 @@ const cell = (v) => {
   if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
-export function toCsv(entries, catName) {
-  const rows = [['Date', 'Type', 'Customer or supplier', 'Category', 'Amount', 'GST included', 'Method', 'Settled', 'Note']];
-  for (const e of entries) rows.push([e.occurred_on, e.kind === 'income' ? 'Income' : 'Expense', e.party, catName(e.category_id), Number(e.amount), Number(e.gst || 0), e.method, e.paid ? 'Yes' : 'No', e.note]);
+export function toCsv(entries, catName, billNo) {
+  const rows = [['Date', 'Bill number', 'Type', 'Customer or supplier', 'Category', 'Amount', 'GST included', 'Method', 'Settled', 'Note']];
+  for (const e of entries) rows.push([e.occurred_on, billNo(e.bill_id), e.kind === 'income' ? 'Income' : 'Expense', e.party, catName(e.category_id), Number(e.amount), Number(e.gst || 0), e.method, e.paid ? 'Yes' : 'No', e.note]);
   return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n');
+}
+
+// Totals for every bill that has entries, keyed by bill id.
+export const byBill = (entries) => new Map([...Map.groupBy(entries.filter((e) => e.bill_id), (e) => e.bill_id)].map(([id, list]) => [id, totals(list)]));
+
+// Bills whose number or customer contains the text, an exact number first, then newest first.
+export function findBills(bills, text) {
+  const q = text.trim().toLowerCase(), exact = (b) => b.bill_no.toLowerCase() === q;
+  return bills.filter((b) => !q || b.bill_no.toLowerCase().includes(q) || b.customer.toLowerCase().includes(q))
+    .sort((a, b) => exact(b) - exact(a) || b.bill_date.localeCompare(a.bill_date) || String(b.created_at).localeCompare(String(a.created_at)));
+}
+
+// Follows on from the bill made last: 9 gives 10, INV-009 gives INV-010.
+export function nextBillNo(bills) {
+  const last = bills.reduce((a, b) => (!a || String(b.created_at) > String(a.created_at) ? b : a), null);
+  const [, head, digits] = last?.bill_no.match(/^(.*?)(\d{1,15})$/) ?? [, last ? `${last.bill_no}-` : '', '0'];
+  const used = new Set(bills.map((b) => b.bill_no.toLowerCase()));
+  for (let n = Number(digits) + 1; ; n++) { const no = head + String(n).padStart(digits.length, '0'); if (!used.has(no.toLowerCase())) return no; }
 }

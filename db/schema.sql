@@ -26,3 +26,16 @@ create table if not exists bt_entries (
 );
 create index if not exists bt_entries_date on bt_entries (occurred_on desc);
 create index if not exists bt_entries_category on bt_entries (category_id, kind);
+
+-- One bill per order. Its sale and expenses are the entries that point to it.
+create table if not exists bt_bills (
+  id uuid primary key default gen_random_uuid(),
+  bill_no text not null check (bill_no = btrim(bill_no) and char_length(bill_no) between 1 and 30),
+  bill_date date not null,
+  customer text not null default '' check (char_length(customer) <= 120),
+  note text not null default '' check (char_length(note) <= 1000),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists bt_bills_no on bt_bills (lower(bill_no));
+alter table bt_entries add column if not exists bill_id uuid references bt_bills (id) on delete cascade;
+create index if not exists bt_entries_bill on bt_entries (bill_id);

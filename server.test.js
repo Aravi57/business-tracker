@@ -40,3 +40,20 @@ test('entries and categories work end to end', async () => {
   assert.equal((await mine('deleteEntry', { id: a.id })).status, 404);
   assert.equal((await mine('constructor')).status, 400);
 });
+test('a bill saves with all its entries, or not at all', async () => {
+  const x = (kind, amount, o) => ({ ...base, kind, amount, gst: 0, ...o }), head = { bill_no: 'INV-1', bill_date: '2026-12-25', customer: 'Ravi', note: '' };
+  const { data } = await mine('addBill', { bill: head, entries: [x('income', 50000), x('expense', 30000), x('expense', 2500.5)] });
+  assert.equal(data.entries.length, 3); assert.ok(data.entries.every((e) => e.bill_id === data.bill.id)); assert.deepEqual([data.bill.bill_date, data.entries[2].amount], ['2026-12-25', '2500.50']);
+  assert.equal((await mine('addBill', { bill: { ...head, bill_no: 'inv-1' }, entries: [] })).status, 409);
+  const before = (await mine('entries')).data.length;
+  assert.equal((await mine('addBill', { bill: { ...head, bill_no: 'INV-2' }, entries: [x('income', 5), x('expense', 0)] })).status, 400);
+  assert.equal((await mine('bills')).data.length, 1); assert.equal((await mine('entries')).data.length, before);
+  assert.equal((await mine('addBill', { bill: { ...head, bill_no: ' ' } })).status, 400); assert.equal((await mine('addBill', {})).status, 400);
+  assert.equal((await mine('updateBill', { id: data.bill.id, bill: { ...head, bill_no: 'INV-9' } })).data.bill_no, 'INV-9');
+  const loose = (await mine('addEntry', { data: base })).data; assert.equal(loose.bill_id, null);
+  assert.equal((await mine('updateEntry', { id: loose.id, data: { bill_id: data.bill.id } })).data.bill_id, data.bill.id);
+  const other = (await mine('addEntry', { data: base })).data;
+  await mine('deleteBill', { id: data.bill.id });
+  assert.deepEqual((await mine('entries')).data.map((e) => e.id), [other.id]);
+  await mine('deleteEntry', { id: other.id });
+});

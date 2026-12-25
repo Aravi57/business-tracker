@@ -23,4 +23,5 @@ npm run deploy:server  # publishes the server part to Neon; run after changes in
 
 - Every push to `main` is tested and published by `.github/workflows/deploy.yml`.
 - `server/app.js` handles the data; `functions/index.js` runs it on Neon. Tables are in `db/schema.sql`.
+- Each order is a bill (`bt_bills`). Its sale and expenses are entries with that `bill_id`; deleting a bill deletes them.
 - Profit counts every entry by date, settled or not. The financial year runs April to March.

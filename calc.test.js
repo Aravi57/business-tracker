@@ -28,6 +28,20 @@ test('amount parsing', () => {
 });
 test('chart top is at or above the largest value', () => { for (const v of [1, 99, 100, 101, 850, 123456]) assert.ok(c.niceMax(v) >= v); });
 test('CSV quotes text and blocks formulas', () => {
-  const s = c.toCsv([e({ party: '=1+1', note: 'a "b", c' })], () => 'Sales');
-  assert.match(s, /,'=1\+1,Sales,100,0,UPI,Yes,"a ""b"", c"$/);
+  const s = c.toCsv([e({ party: '=1+1', note: 'a "b", c' })], () => 'Sales', () => '101');
+  assert.match(s, /,101,Income,'=1\+1,Sales,100,0,UPI,Yes,"a ""b"", c"$/);
+});
+const b = (bill_no, o) => ({ id: bill_no, bill_no, customer: '', bill_date: '2026-12-25', created_at: '2026-12-25T10:00:00Z', ...o });
+test('each bill gets its own income, expense and profit', () => {
+  const m = c.byBill([e({ bill_id: '1', amount: 50000 }), e({ bill_id: '1', kind: 'expense', amount: 30000 }), e({ bill_id: '1', kind: 'expense', amount: 2500.5 }), e({ bill_id: '2', kind: 'expense', amount: 10 }), e({})]);
+  assert.equal(m.size, 2); assert.deepEqual([m.get('1').income, m.get('1').expense, m.get('1').profit, m.get('2').profit], [5000000, 3250050, 1749950, -1000]);
+});
+test('bill search puts the exact number first', () => {
+  const list = [b('112', { bill_date: '2026-12-28' }), b('12', { bill_date: '2026-01-01' }), b('A-7', { customer: 'Ravi 12 Stores' }), b('9')];
+  assert.deepEqual(c.findBills(list, ' 12 ').map((x) => x.bill_no), ['12', '112', 'A-7']);
+  assert.deepEqual(c.findBills(list, 'a-7').map((x) => x.bill_no), ['A-7']); assert.equal(c.findBills(list, '').length, 4); assert.equal(c.findBills(list, 'zz').length, 0);
+});
+test('next bill number follows the last one', () => {
+  assert.equal(c.nextBillNo([]), '1'); assert.equal(c.nextBillNo([b('9')]), '10'); assert.equal(c.nextBillNo([b('INV-009')]), 'INV-010');
+  assert.equal(c.nextBillNo([b('5', { created_at: '2026-12-26T10:00:00Z' }), b('6')]), '7'); assert.equal(c.nextBillNo([b('Ravi')]), 'Ravi-1');
 });

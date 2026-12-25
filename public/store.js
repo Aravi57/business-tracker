@@ -10,6 +10,10 @@ async function call(op, args) {
 export const store = {
   entries: () => call('entries'),
   categories: () => call('categories'),
+  bills: () => call('bills'),
+  addBill: (bill, entries) => call('addBill', { bill, entries }),
+  updateBill: (id, bill) => call('updateBill', { id, bill }),
+  deleteBill: (id) => call('deleteBill', { id }),
   addEntry: (data) => call('addEntry', { data }),
   updateEntry: (id, data) => call('updateEntry', { id, data }),
   deleteEntry: (id) => call('deleteEntry', { id }),

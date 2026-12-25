@@ -4,10 +4,11 @@ import * as C from './calc.js';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const METHODS = ['UPI', 'Cash', 'Bank transfer', 'Card', 'Cheque', 'Other'];
-const STARTERS = { income: ['Sales', 'Services', 'Other income'], expense: ['Stock and materials', 'Rent', 'Salaries', 'Utilities', 'Transport', 'Marketing', 'Software and phone', 'Bank charges', 'Taxes and fees', 'Other expenses'] };
-const TABS = [['overview', 'Overview'], ['entries', 'Entries'], ['report', 'Year report'], ['categories', 'Categories']];
+const STARTERS = { income: ['Sales', 'Services', 'Other income'], expense: ['Purchases', 'Transport', 'Labour', 'Rent', 'Salaries', 'Utilities', 'Marketing', 'Software and phone', 'Bank charges', 'Taxes and fees', 'Other expenses'] };
+const TABS = [['overview', 'Overview'], ['bills', 'Bills'], ['entries', 'Entries'], ['report', 'Year report'], ['categories', 'Categories']];
 const ICONS = {
   overview: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  bills: '<path d="M5 3v18l3-2 2 2 2-2 2 2 2-2 3 2V3zM9 8h6M9 12h6"/>',
   entries: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   report: '<path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7"/>',
   categories: '<path d="M4 4h7l9 9-7 7-9-9zM8 8h.01"/>',
@@ -29,9 +30,12 @@ const dayName = (iso) => at(iso).toLocaleDateString('en-IN', { weekday: 'short',
 
 // ---------- state ----------
 const today = () => C.isoDay(new Date());
-const fresh = () => ({ tab: TABS.some(([t]) => t === location.hash.slice(1)) ? location.hash.slice(1) : 'overview', entries: null, cats: [], error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
+const route = () => { const [t, id = ''] = location.hash.slice(1).split('/'); return TABS.some(([x]) => x === t) ? { tab: t, bill: t === 'bills' ? id : '' } : { tab: 'overview', bill: '' }; };
+const fresh = () => ({ ...route(), entries: null, cats: [], bills: [], billQ: '', error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
 const S = fresh();
 const catName = (id) => S.cats.find((c) => c.id === id)?.name ?? 'No category';
+const billOf = (id) => S.bills.find((b) => b.id === id);
+const billNo = (id) => billOf(id)?.bill_no ?? '';
 const catsOf = (kind) => S.cats.filter((c) => c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
 const sortEntries = () => S.entries.sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || String(b.created_at).localeCompare(String(a.created_at)));
 const inView = () => S.entries.filter((e) => C.inPeriod(e, S.period));
@@ -60,13 +64,13 @@ async function load() {
   S.error = '';
   render();
   try {
-    let [entries, cats] = await Promise.all([store.entries(), store.categories()]);
+    let [entries, cats, bills] = await Promise.all([store.entries(), store.categories(), store.bills()]);
     if (!cats.length) {
       await store.addCategories(Object.entries(STARTERS).flatMap(([kind, names]) => names.map((name) => ({ kind, name }))));
       cats = await store.categories();
     }
     if (n !== loadNo) return;
-    S.entries = entries; S.cats = cats; sortEntries();
+    S.entries = entries; S.cats = cats; S.bills = bills; sortEntries();
   } catch (err) { if (n !== loadNo) return; S.error = explain(err); }
   render();
 }
@@ -74,7 +78,7 @@ async function load() {
 // ---------- views ----------
 const shell = (body) => `<header class="side"><div class="brand"><img src="icon.svg" alt="" width="30" height="30"><span>Business tracker</span></div>
   <nav aria-label="Main">${TABS.map(([id, name]) => `<a href="#${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${name}</span></a>`).join('')}</nav></header>
-  <main id="main">${body}</main><button class="primary fab" data-act="add" ${S.entries ? '' : 'disabled'}>${icon('plus')}<span>Add entry</span></button>`;
+  <main id="main">${body}</main><button class="primary fab" data-act="${S.tab !== 'bills' ? 'add' : S.bill ? 'bill-entry' : 'new-bill'}" data-kind="expense" ${S.entries ? '' : 'disabled'}>${icon('plus')}<span>${S.tab !== 'bills' ? 'Add entry' : S.bill ? 'Add expense' : 'New bill'}</span></button>`;
 
 const periodBar = (yearOnly) => {
   const isMonth = S.period.mode === 'month' && !yearOnly, fy = C.fyOf(S.period.month), unit = isMonth ? 'month' : 'year';
@@ -87,7 +91,7 @@ function overview() {
   const list = inView(), t = C.totals(list), fy = C.fyOf(S.period.month), open = S.entries.filter((e) => !e.paid), due = C.totals(open);
   const none = !S.entries.length;
   return `<div class="head"><h1>Overview</h1>${periodBar()}</div>
-  ${none ? `<section class="empty"><h2>Add your first entry</h2><p>Record a sale or a bill and this page will show your profit, what customers owe you and where the money goes.</p><button class="primary" data-act="add">Add entry</button></section>` : `
+  ${none ? `<section class="empty"><h2>Make your first bill</h2><p>Enter an order's sale amount and costs once. This page will then show your profit, what customers owe you and where the money goes.</p><button class="primary" data-act="new-bill">New bill</button></section>` : `
   <section class="result" aria-label="Result for ${esc(periodLabel())}">
     <div><h2>${t.profit < 0 ? 'Loss' : 'Profit'}</h2><p class="big">${money(Math.abs(t.profit))}</p></div>
     <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div></dl>
@@ -104,27 +108,100 @@ function bars(list, kind) {
 }
 
 const rows = (list, settle) => `<ul class="list">${list.map((e) => `<li><button class="entry" data-act="edit" data-id="${esc(e.id)}">
-  <span class="what"><b>${esc(e.party || catName(e.category_id))}</b><small>${esc([settle ? dayName(e.occurred_on) : '', e.party ? catName(e.category_id) : '', e.method, e.note].filter(Boolean).join(' · '))}</small></span>
+  <span class="what"><b>${esc(e.party || catName(e.category_id))}</b><small>${esc([settle ? dayName(e.occurred_on) : '', S.bill || !e.bill_id ? '' : `Bill ${billNo(e.bill_id)}`, e.party ? catName(e.category_id) : '', e.method, e.note].filter(Boolean).join(' · '))}</small></span>
   <span class="amt"><b><span class="sr">${e.kind === 'income' ? 'Income' : 'Expense'} </span>${e.kind === 'income' ? '+' : '−'}${money(C.paise(e.amount))}</b>${e.paid ? '' : `<small class="tag">${e.kind === 'income' ? 'To collect' : 'To pay'}</small>`}</span></button>
-  ${settle ? `<button class="quiet" data-act="settle" data-id="${esc(e.id)}">${e.kind === 'income' ? 'Mark received' : 'Mark paid'}</button>` : ''}</li>`).join('')}</ul>`;
+  ${settle && !e.paid ? `<button class="quiet" data-act="settle" data-id="${esc(e.id)}">${e.kind === 'income' ? 'Mark received' : 'Mark paid'}</button>` : ''}</li>`).join('')}</ul>`;
 
 function entriesView() {
   const f = S.filter;
   return `<div class="head"><h1>Entries</h1>${periodBar()}</div>
-  <div class="filters"><input type="search" id="q" aria-label="Search entries" placeholder="Search name, note or category" value="${esc(f.q)}">
+  <div class="filters"><input type="search" id="q" aria-label="Search entries" placeholder="Search name, bill number or note" value="${esc(f.q)}">
   <select id="fk" aria-label="Type"><option value="">Income and expenses</option><option value="income" ${f.kind === 'income' ? 'selected' : ''}>Income only</option><option value="expense" ${f.kind === 'expense' ? 'selected' : ''}>Expenses only</option></select>
   <label class="check"><input type="checkbox" id="fu" ${f.unpaid ? 'checked' : ''}>Not settled</label>
   <button class="quiet" data-act="csv">Download CSV</button></div><div id="results">${results()}</div>`;
 }
 function filtered() {
   const { q, kind, unpaid } = S.filter, needle = q.trim().toLowerCase();
-  return inView().filter((e) => (!kind || e.kind === kind) && (!unpaid || !e.paid) && (!needle || `${e.party} ${e.note} ${catName(e.category_id)} ${e.method} ${e.amount}`.toLowerCase().includes(needle)));
+  return inView().filter((e) => (!kind || e.kind === kind) && (!unpaid || !e.paid) && (!needle || `${e.party} ${billNo(e.bill_id)} ${e.note} ${catName(e.category_id)} ${e.method} ${e.amount}`.toLowerCase().includes(needle)));
 }
 function results() {
   const list = filtered();
   if (!list.length) return `<section class="empty"><h2>${inView().length ? 'No entries match' : `Nothing in ${esc(periodLabel())}`}</h2><p>${inView().length ? 'Change the search or filters above.' : 'Use the arrows to look at another period, or add an entry.'}</p></section>`;
   const t = C.totals(list), days = Map.groupBy(list, (e) => e.occurred_on);
   return `<p class="lede">${list.length} ${list.length === 1 ? 'entry' : 'entries'}: ${money(t.income)} in, ${money(t.expense)} out.</p>` + [...days].map(([d, l]) => `<section class="day"><h2>${dayName(d)}</h2>${rows(l)}</section>`).join('');
+}
+
+// ---------- bills ----------
+const signed = (t) => `${t.profit < 0 ? 'Loss' : 'Profit'} ${money(Math.abs(t.profit))}`;
+const NONE = C.totals([]);
+function billsView() {
+  if (S.bill) return billView();
+  return `<div class="head"><h1>Bills</h1></div>${S.bills.length ? `<div class="billsearch"><input type="search" id="bq" aria-label="Search bills" placeholder="Search bill number or customer" value="${esc(S.billQ)}"></div><div id="bill-results">${billResults()}</div>`
+    : '<section class="empty"><h2>Make your first bill</h2><p>Give each order a bill number, then enter the sale amount, purchases, transport and labour. You will see the income, expenses and profit for that bill.</p><button class="primary" data-act="new-bill">New bill</button></section>'}`;
+}
+function billResults() {
+  const list = C.findBills(S.bills, S.billQ), by = C.byBill(S.entries);
+  if (!list.length) return `<section class="empty"><h2>No bill matches</h2><p>Check the number, or search by customer name.</p></section>`;
+  return `<ul class="list">${list.map((b) => { const t = by.get(b.id) ?? NONE; return `<li><a class="entry" href="#bills/${esc(b.id)}"><span class="what"><b>Bill ${esc(b.bill_no)}</b><small>${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</small></span>
+    <span class="amt"><b>${signed(t)}</b><small>${money(t.income)} in, ${money(t.expense)} out</small>${t.toCollect ? '<small class="tag">To collect</small>' : ''}</span></a></li>`; }).join('')}</ul>`;
+}
+function billView() {
+  const b = billOf(S.bill);
+  if (!b) return '<section class="empty"><h1>This bill is not here</h1><p>It may have been deleted.</p><a href="#bills">See all bills</a></section>';
+  const list = S.entries.filter((e) => e.bill_id === b.id), t = C.totals(list);
+  const part = (kind, title, none) => { const mine = list.filter((e) => e.kind === kind); return `<section><div class="row"><h2>${title}</h2><button class="quiet" data-act="bill-entry" data-kind="${kind}">Add ${kind}</button></div>${mine.length ? rows(mine, true) : `<p class="hint">${none}</p>`}</section>`; };
+  return `<div class="head"><div><a class="back" href="#bills">All bills</a><h1>Bill ${esc(b.bill_no)}</h1><p class="sub">${esc([b.customer, dayName(b.bill_date)].filter(Boolean).join(' · '))}</p>${b.note ? `<p class="sub">${esc(b.note)}</p>` : ''}</div><button class="quiet" data-act="edit-bill">Edit bill</button></div>
+  <section class="result" aria-label="Result for this bill"><div><h2>${t.profit < 0 ? 'Loss' : 'Profit'}</h2><p class="big">${money(Math.abs(t.profit))}</p></div>
+    <dl><div><dt><i class="dot inc"></i>Income</dt><dd>${money(t.income)}</dd></div><div><dt><i class="dot exp"></i>Expenses</dt><dd>${money(t.expense)}</dd></div></dl>
+    ${t.toCollect || t.toPay ? `<p class="hint">Not settled yet: ${[t.toCollect && `${money(t.toCollect)} to collect`, t.toPay && `${money(t.toPay)} to pay`].filter(Boolean).join(', ')}.</p>` : ''}</section>
+  ${part('income', 'Income', 'No sale amount yet.')}${part('expense', 'Expenses', 'No expenses yet.')}`;
+}
+const COSTS = ['Purchases', 'Transport', 'Labour'];
+function openBill(b) {
+  const v = b ?? { bill_no: C.nextBillNo(S.bills), bill_date: today(), customer: '', note: '' }, n = b ? S.entries.filter((e) => e.bill_id === b.id).length : 0;
+  const cash = (name, label) => `<label>${label}<input name="${name}" inputmode="decimal" autocomplete="off" placeholder="0"></label>`;
+  dlg.innerHTML = `<form id="bill-form" novalidate data-id="${esc(b?.id ?? '')}"><div class="dhead"><h2 id="entry-title">${b ? 'Edit bill' : 'New bill'}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
+  <div class="fields"><label>Bill number<input name="bill_no" maxlength="30" autocomplete="off" value="${esc(v.bill_no)}"></label><label>Date<input name="bill_date" type="date" value="${esc(v.bill_date)}"></label>
+  <label class="full">Customer (optional)<input name="customer" maxlength="120" autocomplete="off" list="customers" value="${esc(v.customer)}"></label><datalist id="customers">${[...new Set(S.bills.map((x) => x.customer).filter(Boolean))].slice(0, 200).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+  ${b ? '' : `${cash('sale', 'Sale amount')}${COSTS.map((c) => cash(c, c)).join('')}
+  <p class="live full" aria-live="polite"></p>
+  <label class="check full"><input type="checkbox" name="received" checked>Sale money received</label><label class="check full"><input type="checkbox" name="settled" checked>Expenses paid</label>`}
+  <label class="full">Note (optional)<input name="note" maxlength="1000" autocomplete="off" value="${esc(v.note)}"></label></div>
+  <p class="err" role="alert"></p><div class="dfoot">${b ? `<button type="button" class="quiet danger" data-act="delete-bill" data-n="${n}">Delete</button>` : ''}<button class="primary">${b ? 'Save changes' : 'Save bill'}</button></div></form>`;
+  if (!b) billSum();
+  dlg.showModal();
+  if (!b) $('[name=customer]', dlg).focus();
+}
+function billSum() {
+  const f = $('#bill-form'), p = (n) => C.paise(C.parseAmount(f.elements[n].value) ?? 0), out = COSTS.reduce((s, c) => s + p(c), 0), t = { profit: p('sale') - out };
+  $('.live', f).textContent = `Expenses ${money(out)}. ${signed(t)}.`;
+}
+async function saveBill(f) {
+  const fail = failer(f), id = f.dataset.id;
+  const bill = { bill_no: f.bill_no.value.trim(), bill_date: f.bill_date.value, customer: f.customer.value.trim(), note: f.note.value.trim() };
+  if (!bill.bill_no) return fail('Enter a bill number.', f.bill_no);
+  if (S.bills.some((b) => b.id !== id && b.bill_no.toLowerCase() === bill.bill_no.toLowerCase())) return fail(`Bill ${bill.bill_no} already exists. Use another number.`, f.bill_no);
+  if (!bill.bill_date) return fail('Choose a date.', f.bill_date);
+  const lines = [];
+  if (!id) for (const name of ['sale', ...COSTS]) {
+    const el = f.elements[name]; if (!el.value.trim()) continue;
+    const amount = C.parseAmount(el.value);
+    if (amount === null) return fail('Enter amounts as plain numbers, with up to two decimals.', el);
+    if (amount) lines.push({ kind: name === 'sale' ? 'income' : 'expense', cat: name === 'sale' ? 'Sales' : name, amount });
+  }
+  saving = true;
+  await busy($('.dfoot .primary', f), async () => {
+    try {
+      if (id) { const saved = await store.updateBill(id, bill); S.bills = S.bills.map((b) => (b.id === id ? saved : b)); dlg.close(); render(); toast('Changes saved'); return; }
+      const cat = (l) => S.cats.find((c) => c.kind === l.kind && c.name.toLowerCase() === l.cat.toLowerCase());
+      const missing = lines.filter((l) => !cat(l));
+      if (missing.length) { await store.addCategories(missing.map((l) => ({ kind: l.kind, name: l.cat }))); S.cats = await store.categories(); }
+      const saved = await store.addBill(bill, lines.map((l) => ({ kind: l.kind, amount: l.amount, gst: 0, occurred_on: bill.bill_date, category_id: cat(l)?.id ?? null, party: l.kind === 'income' ? bill.customer : '', note: '', method: 'UPI', paid: l.kind === 'income' ? f.received.checked : f.settled.checked })));
+      S.bills.push(saved.bill); S.entries.push(...saved.entries); sortEntries(); S.billQ = '';
+      dlg.close(); location.hash = `bills/${saved.bill.id}`; toast(`Bill ${saved.bill.bill_no} saved`);
+    } catch (x) { fail(x?.code === 'duplicate' ? `Bill ${bill.bill_no} already exists. Use another number.` : explain(x)); }
+  });
+  saving = false;
 }
 
 function report() {
@@ -150,7 +227,7 @@ const categories = () => `<div class="head"><h1>Categories</h1></div><div class=
 function render() {
   const root = $('#root');
   root.className = 'app';
-  const view = { overview, entries: entriesView, report, categories }[S.tab];
+  const view = { overview, bills: billsView, entries: entriesView, report, categories }[S.tab];
   root.innerHTML = shell(S.error ? `<section class="empty"><h1>Your entries did not load</h1><p role="alert">${esc(S.error)}</p><button class="primary" data-act="reload">Try again</button></section>` : S.entries ? view() : skeleton);
   drawChart();
 }
@@ -176,14 +253,15 @@ addEventListener('resize', () => { if (innerWidth !== lastW) { lastW = innerWidt
 // ---------- entry form ----------
 const dlg = $('#entry');
 let editing = null, saving = false;
-function openEntry(e) {
+function openEntry(e, preset) {
   editing = e?.id ?? null;
-  const v = e ?? { kind: 'income', amount: '', gst: 0, occurred_on: today(), category_id: null, party: '', note: '', method: 'UPI', paid: true };
+  const v = e ?? { kind: 'income', amount: '', gst: 0, occurred_on: today(), category_id: null, party: '', note: '', method: 'UPI', paid: true, ...preset };
   dlg.innerHTML = `<form id="entry-form" novalidate><div class="dhead"><h2 id="entry-title">${e ? 'Edit entry' : 'Add entry'}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>
   <div class="fields"><fieldset class="seg wide"><legend class="sr">Type</legend>${[['income', 'Income'], ['expense', 'Expense']].map(([k, n]) => `<label><input type="radio" name="kind" value="${k}" ${v.kind === k ? 'checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>
   <label class="full">Amount in rupees<input class="money" name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(v.amount)}"></label>
   <label>Date<input name="occurred_on" type="date" required value="${esc(v.occurred_on)}"></label>
   <label>Category<select name="category_id"></select></label>
+  <label class="full">Bill number (optional)<input name="bill" list="bill-nos" autocomplete="off" value="${esc(billNo(v.bill_id))}"></label><datalist id="bill-nos">${S.bills.map((b) => `<option value="${esc(b.bill_no)}">${esc(b.customer)}</option>`).join('')}</datalist>
   <label class="full"><span id="party-label"></span><input name="party" maxlength="120" list="parties" autocomplete="off" value="${esc(v.party)}"></label><datalist id="parties"></datalist>
   <label>Payment method<select name="method">${METHODS.map((m) => `<option ${m === v.method ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
   <label>GST included (optional)<input name="gst" inputmode="decimal" autocomplete="off" placeholder="0" value="${Number(v.gst) ? esc(v.gst) : ''}"></label>
@@ -201,21 +279,27 @@ function syncKind(selected) {
   $('#paid-label').textContent = inc ? 'Money received' : 'Bill paid';
   $('#parties').innerHTML = [...new Set(S.entries.filter((e) => e.kind === f.kind.value && e.party).map((e) => e.party))].slice(0, 200).map((p) => `<option value="${esc(p)}">`).join('');
 }
+// Clears old errors and returns a function that shows a new one.
+function failer(f) {
+  const err = $('.err', f); err.textContent = '';
+  f.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+  return (msg, field) => { err.textContent = msg; if (field) { field.setAttribute('aria-invalid', 'true'); field.focus(); } };
+}
 async function saveEntry(f) {
-  const err = $('.err', f), fail = (msg, field) => { err.textContent = msg; if (field) { field.setAttribute('aria-invalid', 'true'); field.focus(); } };
-  f.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid')); err.textContent = '';
+  const fail = failer(f), no = f.bill.value.trim().toLowerCase(), bill = no ? S.bills.find((b) => b.bill_no.toLowerCase() === no) : null;
   const amount = C.parseAmount(f.amount.value), gst = f.gst.value.trim() ? C.parseAmount(f.gst.value) : 0;
   if (!amount) return fail('Enter an amount above zero, with up to two decimals.', f.amount);
   if (gst === null || gst >= amount) return fail('GST must be a number smaller than the amount.', f.gst);
   if (!f.occurred_on.value) return fail('Choose a date.', f.occurred_on);
-  const data = { kind: f.kind.value, amount, gst, occurred_on: f.occurred_on.value, category_id: f.category_id.value || null, party: f.party.value.trim(), note: f.note.value.trim(), method: f.method.value, paid: f.paid.checked };
+  if (no && !bill) return fail('No bill has that number. Make the bill first, or leave this empty.', f.bill);
+  const data = { bill_id: bill?.id ?? null, kind: f.kind.value, amount, gst, occurred_on: f.occurred_on.value, category_id: f.category_id.value || null, party: f.party.value.trim(), note: f.note.value.trim(), method: f.method.value, paid: f.paid.checked };
   saving = true;
   await busy($('.dfoot .primary', f), async () => {
     try {
       const saved = editing ? await store.updateEntry(editing, data) : await store.addEntry(data);
       S.entries = S.entries.filter((e) => e.id !== saved.id).concat(saved); sortEntries();
       const was = editing; dlg.close(); render();
-      toast(`${was ? 'Changes saved' : `${data.kind === 'income' ? 'Income' : 'Expense'} added`}${C.inPeriod(saved, S.period) ? '' : ` in ${monthName(saved.occurred_on.slice(0, 7))}`}`);
+      toast(`${was ? 'Changes saved' : `${data.kind === 'income' ? 'Income' : 'Expense'} added`}${S.bill || C.inPeriod(saved, S.period) ? '' : ` in ${monthName(saved.occurred_on.slice(0, 7))}`}`);
     } catch (x) { fail(explain(x)); }
   });
   saving = false;
@@ -228,14 +312,24 @@ const armed = (b, text) => { if (b.dataset.armed) return true; const old = b.tex
 
 const acts = {
   add: () => openEntry(),
+  'new-bill': () => openBill(),
+  'edit-bill': () => openBill(billOf(S.bill)),
+  'bill-entry': (b) => { const x = billOf(S.bill); if (x) openEntry(null, { bill_id: x.id, kind: b.dataset.kind, party: b.dataset.kind === 'income' ? x.customer : '' }); },
+  'delete-bill': async (b) => {
+    const n = Number(b.dataset.n), id = S.bill;
+    if (!armed(b, n ? `Delete bill and ${n} ${n === 1 ? 'entry' : 'entries'}?` : 'Delete for good?')) return;
+    saving = true;
+    try { await busy(b, () => store.deleteBill(id)); S.bills = S.bills.filter((x) => x.id !== id); S.billQ = ''; S.entries = S.entries.filter((e) => e.bill_id !== id); dlg.close(); location.hash = 'bills'; toast('Bill deleted'); }
+    catch (x) { $('.err', dlg).textContent = explain(x); } finally { saving = false; }
+  },
   edit: (b) => openEntry(S.entries.find((e) => e.id === b.dataset.id)),
   close: () => { if (!saving) dlg.close(); },
   reload: load,
   mode: (b) => { S.period.mode = b.dataset.v; redraw(`[data-act=mode][data-v=${b.dataset.v}]`); },
   step: (b) => { const back = b.dataset.v < 0; S.period.month = C.shiftMonth(S.period.month, Number(b.dataset.v)); redraw(`.step button:${back ? 'first' : 'last'}-child`); },
   pick: (b) => { S.period = { mode: 'month', month: b.dataset.v }; redraw(`.m[data-v="${b.dataset.v}"]`); },
-  csv: () => download(`entries-${S.period.mode === 'month' ? S.period.month : C.fyLabel(C.fyOf(S.period.month))}.csv`, C.toCsv(filtered(), catName)),
-  'csv-year': () => { const fy = C.fyOf(S.period.month); download(`entries-${C.fyLabel(fy)}.csv`, C.toCsv(S.entries.filter((e) => C.fyOf(e.occurred_on.slice(0, 7)) === fy), catName)); },
+  csv: () => download(`entries-${S.period.mode === 'month' ? S.period.month : C.fyLabel(C.fyOf(S.period.month))}.csv`, C.toCsv(filtered(), catName, billNo)),
+  'csv-year': () => { const fy = C.fyOf(S.period.month); download(`entries-${C.fyLabel(fy)}.csv`, C.toCsv(S.entries.filter((e) => C.fyOf(e.occurred_on.slice(0, 7)) === fy), catName, billNo)); },
   settle: (b) => busy(b, async () => { const saved = await store.updateEntry(b.dataset.id, { paid: true }); S.entries = S.entries.map((e) => (e.id === saved.id ? saved : e)); render(); toast('Marked as settled'); }),
   delete: async (b) => {
     if (!armed(b, 'Delete for good?')) return;
@@ -254,7 +348,9 @@ const acts = {
 async function run(b) { try { await acts[b.dataset.act](b); } catch (x) { toast(explain(x)); } }
 document.addEventListener('click', (ev) => { const b = ev.target.closest('[data-act]'); if (b) run(b); });
 document.addEventListener('keydown', (ev) => { const g = ev.target.closest?.('g[data-act]'); if (g && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); run(g); } });
-document.addEventListener('input', (ev) => { if (ev.target.id === 'q') { S.filter.q = ev.target.value; $('#results').innerHTML = results(); } });
+document.addEventListener('input', (ev) => { if (ev.target.id === 'q') { S.filter.q = ev.target.value; $('#results').innerHTML = results(); }
+  if (ev.target.id === 'bq') { S.billQ = ev.target.value; $('#bill-results').innerHTML = billResults(); }
+  if (ev.target.form?.id === 'bill-form' && !ev.target.form.dataset.id) billSum(); });
 document.addEventListener('change', (ev) => {
   const t = ev.target;
   if (t.name === 'kind') syncKind();
@@ -264,6 +360,7 @@ document.addEventListener('change', (ev) => {
 document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target;
+  if (f.id === 'bill-form') { if (!saving) saveBill(f); return; }
   if (f.id === 'entry-form') { if (!saving) saveEntry(f); return; }
   const name = f.elements.name.value.trim(), kind = f.dataset.kind ?? S.cats.find((c) => c.id === f.dataset.id)?.kind;
   if (!name) return toast('Type a category name first.');
@@ -275,7 +372,7 @@ document.addEventListener('submit', async (ev) => {
     });
   } catch (x) { toast(explain(x)); }
 });
-addEventListener('hashchange', () => { const t = location.hash.slice(1); if (TABS.some(([id]) => id === t)) { S.tab = t; render(); scrollTo(0, 0); } });
+addEventListener('hashchange', () => { Object.assign(S, route()); render(); scrollTo(0, 0); });
 
 // GitHub Pages cannot forbid framing, so refuse to run inside another site's page.
 if (window.top === window.self) load(); else $('#root').textContent = 'Open this app in its own tab.';

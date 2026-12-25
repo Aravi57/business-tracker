@@ -1,8 +1,9 @@
 // The whole server: one endpoint. There is no sign-in, so anyone who can open the page can read and
 // change entries. `query(sql, params)` is any Postgres client.
 const MAX_BODY = 100_000;
-const ENTRY = 'id, kind, amount::text, gst::text, occurred_on::text, category_id, party, note, method, paid, created_at';
-const FIELDS = ['kind', 'amount', 'gst', 'occurred_on', 'category_id', 'party', 'note', 'method', 'paid'];
+const ENTRY = 'id, kind, amount::text, gst::text, occurred_on::text, category_id, bill_id, party, note, method, paid, created_at';
+const FIELDS = ['kind', 'amount', 'gst', 'occurred_on', 'category_id', 'bill_id', 'party', 'note', 'method', 'paid'];
+const BILL = 'id, bill_no, bill_date::text, customer, note, created_at';
 
 class Fail extends Error { constructor(status, code, message) { super(message); Object.assign(this, { status, code }); } }
 const one = (rows) => { if (!rows.length) throw new Fail(404, 'not_found', 'Not found'); return rows[0]; };
@@ -13,6 +14,19 @@ export function createApp({ query, origins }) {
   const ops = {
     entries: () => rows(`select ${ENTRY} from bt_entries order by occurred_on desc, created_at desc, id`),
     categories: () => rows('select id, kind, name from bt_categories order by name'),
+    bills: () => rows(`select ${BILL} from bt_bills order by bill_date desc, created_at desc, id`),
+    // One statement, so a bill is never saved with only some of its entries.
+    addBill: async ({ bill, entries }) => one(await rows(`with b as (
+        insert into bt_bills (bill_no, bill_date, customer, note) values ($1, $2, $3, $4) returning ${BILL}
+      ), e as (
+        insert into bt_entries (bill_id, kind, amount, gst, occurred_on, category_id, party, note, method, paid)
+        select b.id, x.* from b, jsonb_to_recordset($5::jsonb) as x(kind text, amount numeric, gst numeric, occurred_on date, category_id uuid, party text, note text, method text, paid boolean)
+        returning ${ENTRY}
+      ) select (select row_to_json(b) from b) as bill, (select coalesce(json_agg(e), '[]') from e) as entries`,
+      [bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note, JSON.stringify(entries ?? [])])),
+    updateBill: async ({ id, bill }) => one(await rows(`update bt_bills set bill_no = $2, bill_date = $3, customer = $4, note = $5 where id = $1 returning ${BILL}`, [id, bill?.bill_no, bill?.bill_date, bill?.customer, bill?.note])),
+    // Its entries go with it.
+    deleteBill: async ({ id }) => one(await rows('delete from bt_bills where id = $1 returning id', [id])),
     addEntry: async ({ data }) => {
       const f = pick(data);
       if (!f.length) throw new Fail(400, 'invalid', 'Nothing to add');
