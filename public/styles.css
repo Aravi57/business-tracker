@@ -72,6 +72,8 @@ dialog{width:min(520px,100%);max-height:100dvh;padding:0;border:0;border-radius:
 dialog[open]{animation:up .2s cubic-bezier(.2,.8,.2,1)}@keyframes up{from{transform:translateY(14px);opacity:.4}}
 dialog form{padding:1rem 1.5rem 1.5rem;display:grid;gap:1rem}.dhead{display:flex;justify-content:space-between;align-items:center;margin-right:-.75rem}.dhead h2{font-size:1.25rem}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.full{grid-column:1/-1}.fields .money{font-size:1.75rem;font-weight:600;min-height:60px}.dfoot{display:flex;justify-content:flex-end;gap:.75rem}.dfoot .danger{margin-right:auto}
+.lines{border:0;margin:0;padding:0;min-width:0;display:grid;gap:.6rem}.lines legend{display:flex;justify-content:space-between;width:100%;padding:0 0 .5rem;font-weight:650}.lines legend b{font-variant-numeric:tabular-nums}.line{display:grid;grid-template-columns:minmax(0,1fr) 8.5rem 44px;gap:.5rem}.lines .row{gap:.25rem 1rem}
+dialog .dfoot{position:sticky;bottom:0;background:var(--bg);padding:.6rem 0}
 #toast{position:fixed;left:50%;bottom:1.75rem;transform:translate(-50%,20px);padding:.7rem 1.1rem;border-radius:9px;background:var(--ink);color:var(--bg);font-weight:500;opacity:0;visibility:hidden;transition:opacity .18s,transform .18s,visibility .18s;z-index:9;max-width:calc(100vw - 2rem)}#toast.on{opacity:1;visibility:visible;transform:translate(-50%,0)}
 .skel{display:grid;gap:1.25rem}.skel i{height:130px;border-radius:12px;background:var(--panel);animation:pulse 1.2s ease-in-out infinite alternate}@keyframes pulse{to{opacity:.5}}
 
