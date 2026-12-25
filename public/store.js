@@ -1,16 +1,13 @@
-// All server calls. Every one is a POST to a single endpoint on this same site.
-let tell = () => {};
+// All server calls. Every one is a POST to a single endpoint.
+import { API_URL } from './config.js';
+const API = ['localhost', '127.0.0.1'].includes(location.hostname) ? '/api/rpc' : API_URL;
 async function call(op, args) {
-  const res = await fetch('/api/rpc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op, args }) });
+  const res = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op, args }) });
   const body = await res.json().catch(() => ({}));
   if (res.ok) return body.data;
-  if (body.error?.code === 'signed_out') tell(false);
   throw Object.assign(new Error(body.error?.message ?? `Server error ${res.status}`), { code: body.error?.code ?? 'server' });
 }
 export const store = {
-  start: async (fn) => { tell = fn; fn(await call('session')); },
-  signIn: async (password) => { await call('signIn', { password }); tell(true); },
-  signOut: async () => { await call('signOut'); tell(false); },
   entries: () => call('entries'),
   categories: () => call('categories'),
   addEntry: (data) => call('addEntry', { data }),

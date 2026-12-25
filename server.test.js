@@ -3,44 +3,24 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { createApp } from './server/app.js';
-import { hashPassword } from './server/password.js';
 
-const pg = new PGlite(), PW = 'test-only-password';
+const pg = new PGlite(), SITE = 'https://site.test';
 const schema = readFileSync('db/schema.sql', 'utf8');
 await pg.exec(schema); await pg.exec(schema); // running setup twice is safe
-const passwordHash = await hashPassword(PW);
-const query = (s, p) => pg.query(s, p);
-const app = createApp({ query, passwordHash, sessionSecret: 's' });
-const send = async (op, args, { cookie = '', ip = '1.1.1.1', origin = 'https://x.test', on = app } = {}) => {
-  const r = await on(new Request('https://x.test/api/rpc', { method: 'POST', headers: { origin, cookie, host: 'x.test', 'x-real-ip': ip }, body: JSON.stringify({ op, args }) }));
-  return { status: r.status, set: r.headers.get('set-cookie'), ...(await r.json()) };
-};
-const cookie = (await send('signIn', { password: PW })).set.split(';')[0];
-const mine = (op, args) => send(op, args, { cookie });
+const app = createApp({ query: (q, p) => pg.query(q, p), origins: [SITE] });
+const raw = (method, origin, body) => app(new Request('https://server.test/', { method, headers: origin ? { origin } : {}, body }));
+const mine = async (op, args, origin = SITE) => { const r = await raw('POST', origin, JSON.stringify({ op, args })); return { status: r.status, cors: r.headers.get('access-control-allow-origin'), ...(await r.json()) }; };
 const base = { kind: 'income', amount: 1234.5, gst: 10, occurred_on: '2026-12-25', category_id: null, party: "O'Neil", note: '', method: 'UPI', paid: false };
 
-test('nothing is readable or writable without a valid session', async () => {
-  for (const op of ['entries', 'categories', 'addEntry', 'updateEntry', 'deleteEntry', 'addCategories', 'renameCategory', 'deleteCategory'])
-    for (const c of ['', 'bt_session=', 'bt_session=9999999999999.abc', cookie.slice(0, -1) + (cookie.endsWith('0') ? '1' : '0')]) assert.equal((await send(op, { data: base }, { cookie: c })).status, 401, op);
-  const later = cookie.replace(/=(\d+)/, (_, n) => `=${Number(n) + 1}`);
-  assert.equal((await send('entries', {}, { cookie: later })).status, 401);
+test('browsers on other sites are refused', async () => {
+  assert.equal((await mine('entries')).cors, SITE);
+  for (const o of ['https://evil.test', 'null', `${SITE}.evil.test`, '']) { const r = await mine('entries', {}, o); assert.equal(r.status, 403); assert.equal(r.cors, null); }
+  assert.equal((await raw('OPTIONS', SITE)).status, 204); assert.equal((await raw('OPTIONS', 'https://evil.test')).status, 403);
 });
-test('cookie is locked down, and other sites are refused', async () => {
-  assert.match((await send('signIn', { password: PW })).set, /HttpOnly; SameSite=Strict; Max-Age=2592000; Secure/);
-  assert.equal((await send('entries', {}, { cookie, origin: 'https://evil.test' })).status, 403);
-  assert.equal((await send('entries', {}, { cookie, origin: 'null' })).status, 403);
-});
-test('changing the password ends old sessions', async () => {
-  const on = createApp({ query, passwordHash: await hashPassword('another-password'), sessionSecret: 's' });
-  assert.equal((await send('entries', {}, { cookie, on })).status, 401);
-});
-test('guessing is limited per address', async () => {
-  const got = await Promise.all(Array.from({ length: 14 }, () => send('signIn', { password: 'no' }, { ip: '9.9.9.9' })));
-  assert.equal(got.filter((r) => r.status === 401).length, 10);
-  assert.equal((await send('signIn', { password: PW }, { ip: '9.9.9.9' })).status, 429);
-  assert.equal((await send('signIn', { password: PW }, { ip: '8.8.8.8' })).status, 200);
-  await pg.query("update bt_login_attempts set window_start = now() - interval '16 minutes'");
-  assert.equal((await send('signIn', { password: PW }, { ip: '9.9.9.9' })).status, 200);
+test('malformed and oversized requests are refused', async () => {
+  for (const b of ['', 'null', '[]', '{"op":"toString"}', '{"op":"addEntry"}']) assert.equal((await raw('POST', SITE, b)).status, 400, b);
+  assert.equal((await raw('POST', SITE, 'x'.repeat(100001))).status, 413);
+  assert.equal((await raw('GET', SITE)).status, 403);
 });
 test('entries and categories work end to end', async () => {
   const made = await mine('addCategories', { list: [{ kind: 'income', name: 'Sales' }, { kind: 'expense', name: 'Rent' }] });

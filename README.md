@@ -1,18 +1,26 @@
 # Business tracker
 
-Private income and expense tracker for one owner. Plain HTML, CSS and JavaScript, a small server endpoint, and a Neon Postgres database.
+Income and expense tracker: https://aravi57.github.io/business-tracker/
+
+The page is plain HTML, CSS and JavaScript on GitHub Pages. A small Neon Function reads and writes a Neon Postgres database.
+
+## Access
+
+There is no login. **Anyone who finds the site can see, change and delete the entries.**
+
+## Run
 
 ```
 npm install
-neon env pull --file .env -s postgres   # database address, from the linked Neon project
-npm run setup        # creates the tables and asks for a site password
-npm run dev          # http://localhost:8795, real data
-npm run dev:sample   # http://localhost:8796, sample data, any password
-npm test             # sums, plus the server against an in-memory Postgres
+neon link                               # once per computer
+neon env pull --file .env -s postgres   # database address
+npm run setup          # creates the tables
+npm run dev            # http://localhost:8795, real data
+npm run dev:sample     # http://localhost:8796, sample data
+npm test               # sums, plus the server against an in-memory Postgres
+npm run deploy:server  # publishes the server part to Neon; run after changes in server/
 ```
 
-- `public/` is the site: `calc.js` has the sums, `store.js` the server calls, `app.js` the screens.
-- `server/app.js` handles sign-in and data; `api/rpc.js` exposes it on Vercel. Tables are in `db/schema.sql`.
-- To host on Vercel, add `DATABASE_URL`, `APP_PASSWORD_HASH` and `SESSION_SECRET` from `.env` as environment variables there.
-- To change the password, run `npm run setup` again and update the host. Every device is signed out.
+- Every push to `main` is tested and published by `.github/workflows/deploy.yml`.
+- `server/app.js` handles the data; `functions/index.js` runs it on Neon. Tables are in `db/schema.sql`.
 - Profit counts every entry by date, settled or not. The financial year runs April to March.

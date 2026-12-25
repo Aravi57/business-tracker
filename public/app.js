@@ -29,8 +29,8 @@ const dayName = (iso) => at(iso).toLocaleDateString('en-IN', { weekday: 'short',
 
 // ---------- state ----------
 const today = () => C.isoDay(new Date());
-const fresh = () => ({ user: false, tab: TABS.some(([t]) => t === location.hash.slice(1)) ? location.hash.slice(1) : 'overview', entries: null, cats: [], error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
-let S = fresh();
+const fresh = () => ({ tab: TABS.some(([t]) => t === location.hash.slice(1)) ? location.hash.slice(1) : 'overview', entries: null, cats: [], error: '', period: { mode: 'month', month: today().slice(0, 7) }, filter: { q: '', kind: '', unpaid: false } });
+const S = fresh();
 const catName = (id) => S.cats.find((c) => c.id === id)?.name ?? 'No category';
 const catsOf = (kind) => S.cats.filter((c) => c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
 const sortEntries = () => S.entries.sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || String(b.created_at).localeCompare(String(a.created_at)));
@@ -39,9 +39,6 @@ const periodLabel = () => S.period.mode === 'month' ? monthName(S.period.month) 
 
 function explain(err) {
   const m = String(err?.message || err);
-  if (err?.code === 'wrong_password') return 'That password is not right. Try again.';
-  if (err?.code === 'too_many') return 'Too many wrong attempts. Wait 15 minutes, then try again.';
-  if (err?.code === 'signed_out') return 'You were signed out. Sign in again.';
   if (err?.code === 'invalid') return 'Those details could not be saved. Check them and try again.';
   if (err?.code === 'server') return 'The server had a problem. Wait a moment, then try again.';
   if (/fetch|network/i.test(m)) return 'Could not reach the server. Check your connection and try again.';
@@ -75,14 +72,8 @@ async function load() {
 }
 
 // ---------- views ----------
-const signInView = () => `<main class="signin"><form id="signin" novalidate>
-  <img src="icon.svg" alt="" width="52" height="52"><h1>Business tracker</h1><p>Sign in to see your income and expenses.</p>
-  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-  <p class="err" role="alert"></p><button class="primary">Sign in</button></form></main>`;
-
 const shell = (body) => `<header class="side"><div class="brand"><img src="icon.svg" alt="" width="30" height="30"><span>Business tracker</span></div>
-  <nav aria-label="Main">${TABS.map(([id, name]) => `<a href="#${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${name}</span></a>`).join('')}</nav>
-  <div class="who"><button data-act="signout">Sign out</button></div></header>
+  <nav aria-label="Main">${TABS.map(([id, name]) => `<a href="#${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${name}</span></a>`).join('')}</nav></header>
   <main id="main">${body}</main><button class="primary fab" data-act="add" ${S.entries ? '' : 'disabled'}>${icon('plus')}<span>Add entry</span></button>`;
 
 const periodBar = (yearOnly) => {
@@ -158,7 +149,6 @@ const categories = () => `<div class="head"><h1>Categories</h1></div><div class=
 
 function render() {
   const root = $('#root');
-  if (!S.user) { root.className = ''; root.innerHTML = signInView(); return; }
   root.className = 'app';
   const view = { overview, entries: entriesView, report, categories }[S.tab];
   root.innerHTML = shell(S.error ? `<section class="empty"><h1>Your entries did not load</h1><p role="alert">${esc(S.error)}</p><button class="primary" data-act="reload">Try again</button></section>` : S.entries ? view() : skeleton);
@@ -260,7 +250,6 @@ const acts = {
     S.cats = S.cats.filter((c) => c.id !== b.dataset.id); S.entries.forEach((e) => { if (e.category_id === b.dataset.id) e.category_id = null; });
     render(); toast('Category deleted');
   },
-  signout: (b) => busy(b, store.signOut),
 };
 async function run(b) { try { await acts[b.dataset.act](b); } catch (x) { toast(explain(x)); } }
 document.addEventListener('click', (ev) => { const b = ev.target.closest('[data-act]'); if (b) run(b); });
@@ -276,12 +265,6 @@ document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target;
   if (f.id === 'entry-form') { if (!saving) saveEntry(f); return; }
-  if (f.id === 'signin') {
-    const err = $('.err', f); err.textContent = '';
-    if (!f.password.value) { err.textContent = 'Enter your password.'; return; }
-    busy($('button', f), async () => { try { await store.signIn(f.password.value); } catch (x) { err.textContent = explain(x); } });
-    return;
-  }
   const name = f.elements.name.value.trim(), kind = f.dataset.kind ?? S.cats.find((c) => c.id === f.dataset.id)?.kind;
   if (!name) return toast('Type a category name first.');
   if (S.cats.some((c) => c.kind === kind && c.id !== f.dataset.id && c.name.toLowerCase() === name.toLowerCase())) return toast('You already have a category with that name.');
@@ -292,17 +275,7 @@ document.addEventListener('submit', async (ev) => {
     });
   } catch (x) { toast(explain(x)); }
 });
-addEventListener('hashchange', () => { const t = location.hash.slice(1); if (S.user && TABS.some(([id]) => id === t)) { S.tab = t; render(); scrollTo(0, 0); } });
+addEventListener('hashchange', () => { const t = location.hash.slice(1); if (TABS.some(([id]) => id === t)) { S.tab = t; render(); scrollTo(0, 0); } });
 
-function onAuth(user) {
-  if (user && S.user) return;
-  loadNo++; if (dlg.open) dlg.close();
-  S = fresh(); S.user = user;
-  if (user) load(); else render();
-}
-async function start() {
-  try { await store.start(onAuth); }
-  catch (x) { $('#root').innerHTML = `<main class="signin"><section class="empty"><h1>The app did not open</h1><p role="alert">${esc(explain(x))}</p><button class="primary" data-act="start">Try again</button></section></main>`; }
-}
-acts.start = (b) => busy(b, start);
-start();
+// GitHub Pages cannot forbid framing, so refuse to run inside another site's page.
+if (window.top === window.self) load(); else $('#root').textContent = 'Open this app in its own tab.';

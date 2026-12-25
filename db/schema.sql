@@ -26,9 +26,3 @@ create table if not exists bt_entries (
 );
 create index if not exists bt_entries_date on bt_entries (occurred_on desc);
 create index if not exists bt_entries_category on bt_entries (category_id, kind);
-
-create table if not exists bt_login_attempts (
-  ip text primary key,
-  failures int not null,
-  window_start timestamptz not null default now()
-);

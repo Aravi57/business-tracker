@@ -6,7 +6,8 @@
     "setup": "node tools/setup.mjs",
     "dev": "node tools/serve.mjs",
     "dev:sample": "node tools/serve.mjs --mock",
-    "test": "node --test"
+    "test": "node --test",
+    "deploy:server": "node tools/deploy-server.mjs"
   },
   "dependencies": {
     "pg": "8.23.1"

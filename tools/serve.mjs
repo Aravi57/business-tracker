@@ -13,8 +13,7 @@ createServer(async (req, res) => {
   if (path === '/api/rpc' && req.method === 'POST' && !mock) {
     try {
       const chunks = []; for await (const c of req) chunks.push(c);
-      const { 'x-real-ip': _drop, ...headers } = req.headers;
-      const out = await handle(new Request(`http://localhost:${port}${path}`, { method: 'POST', headers, body: Buffer.concat(chunks) }));
+      const out = await handle(new Request(`http://localhost:${port}${path}`, { method: 'POST', headers: req.headers, body: Buffer.concat(chunks) }), [`http://localhost:${port}`, `http://127.0.0.1:${port}`]);
       res.writeHead(out.status, Object.fromEntries(out.headers)).end(await out.text());
     } catch (e) { console.error(e.message); res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'server', message: e.message } })); }
     return;

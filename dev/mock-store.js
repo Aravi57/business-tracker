@@ -16,11 +16,7 @@ for (let i = 0; i < 9; i++) {
   add(`${ym}-14`, 'expense', 2350.75, 'Transport', 'Auto', true, 0, '', 'Cash');
   add(`${ym}-15`, 'expense', 1499, 'Software and phone', '<b>Airtel</b>', true, 228);
 }
-let cb;
 export const store = {
-  start: async (fn) => { cb = fn; fn(!!sessionStorage.mockIn); },
-  signIn: async (p) => { await sleep(); if (p === 'wrong') throw Object.assign(new Error('Wrong password'), { code: 'wrong_password' }); sessionStorage.mockIn = 1; cb(true); },
-  signOut: async () => { delete sessionStorage.mockIn; cb(false); },
   entries: async () => { await sleep(); return sessionStorage.mockEmpty ? [] : structuredClone(entries); },
   categories: async () => { await sleep(); return structuredClone(cats); },
   addEntry: async (e) => { await sleep(); if (window.failSave) throw new Error('Failed to fetch'); const r = { id: id(), created_at: new Date().toISOString(), ...e }; entries.push(r); return structuredClone(r); },
